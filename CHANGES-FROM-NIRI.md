@@ -6,7 +6,7 @@ Each entry links to the pull requests or commits that made the change and to the
 
 Pull requests that change how nori behaves compared with niri update this file in the same pull request (see [CONTRIBUTING.md](CONTRIBUTING.md#writing-pull-requests)).
 
-- **Upstream base:** nori contains upstream niri up to [7f81a7f](https://github.com/niri-wm/niri/commit/7f81a7f77b0e93464645232bd15ba2dc43ca3782), merged in [#295](https://github.com/Deliveos/nori/pull/295).
+- **Upstream base:** nori contains upstream niri up to [0e0d706](https://github.com/niri-wm/niri/commit/0e0d706c3bb7efec978ae4d16190a1c85755dbea), merged in [#296](https://github.com/Deliveos/nori/pull/296).
     Later upstream commits are not in nori until the next merge (see [Upstream merges](#upstream-merges)).
 - **Older work:** the first fixes were made in an earlier repository and moved here in [#1](https://github.com/Deliveos/nori/pull/1).
     Their commit messages use that repository's issue and pull request numbers ("Fixes #N", "Merge pull request #N"), which don't match the numbers here.
@@ -110,10 +110,6 @@ A crash of the compositor ends the whole session.
 - **`stop-cast` without the ScreenCast D-Bus service.**
     `msg action stop-cast --session-id N` crashes a niri instance that runs without the ScreenCast D-Bus interface (for example one started without `--session`), even when no cast matches.
     nori returns early in that case ([e09676aa](https://github.com/Deliveos/nori/commit/e09676aa4273f2163a49fe81101551c01031bad6); fixes [#13](https://github.com/Deliveos/nori/issues/13)).
-- **Unexpected vblank events.**
-    niri logs a vblank that arrives in an unexpected redraw state ("can happen when resuming from sleep or powering on monitors"), but if an estimated-vblank timer was pending at that moment, it stays registered, and when it, or a timer registered after it, fires in the wrong state, it hits an `unreachable!()` and takes the session down.
-    nori removes that timer, and the timer logs an error and keeps the current state instead of panicking if it ever fires in a state it doesn't expect.
-    There is no test, because the tests run on the headless backend and this is TTY code ([#201](https://github.com/Deliveos/nori/pull/201); fixes [#147](https://github.com/Deliveos/nori/issues/147)).
 - **Empty hotkey overlay.**
     With `hotkey-overlay { hide-not-bound }` and none of the listed actions bound, niri crashes at startup, because the overlay is shown at startup by default.
     nori draws nothing in that case ([0d82a4c5](https://github.com/Deliveos/nori/commit/0d82a4c560a8a4db81193165309f3ad21d558283); fixes [#12](https://github.com/Deliveos/nori/issues/12)).
@@ -150,14 +146,12 @@ A crash of the compositor ends the whole session.
     nori keeps the lease state of a removed device (with its connectors withdrawn) until a new device with the same node gets one, and rejects lease requests for a removed device.
     After that, the old device's lease objects find the new device's state, so destroying an old lease object can end a new lease with the same lessee id.
     There is no test, because the tests run on the headless backend and this is TTY code ([#208](https://github.com/Deliveos/nori/pull/208); fixes [#148](https://github.com/Deliveos/nori/issues/148)).
-- **Negative `xdg_positioner` parent size.**
-    In the same smithay version, a negative `set_parent_size` builds a size that fails a debug assertion, so any client can panic builds with debug assertions (the dev profile and `cargo test`); release builds were not affected.
-    The smithay fork clamps negative parent sizes to 0 ([#122](https://github.com/Deliveos/nori/pull/122); fixes [#104](https://github.com/Deliveos/nori/issues/104)).
-- **Negative sizes in other client requests.**
-    In the same smithay version, `wl_surface.damage` and `zwp_text_input_v3.set_cursor_rectangle` with a negative width or height, and `zwlr_layer_surface_v1.set_size` with a width or height above `i32::MAX` (which wraps to a negative value), also build a size that fails a debug assertion.
-    So clients can panic builds with debug assertions: any client through `wl_surface.damage`, clients that aren't sandboxed through `set_size` (niri doesn't offer layer-shell to sandboxed ones), and the focused client through `set_cursor_rectangle` while an input method runs.
-    The smithay fork ignores negative surface damage, as smithay already does for `wl_surface.damage_buffer`, clamps negative cursor rectangle sizes to 0, and clamps layer sizes above `i32::MAX` to `i32::MAX`.
-    The tests are `negative_surface_damage`, `negative_text_input_cursor_rectangle` and `huge_layer_surface_size` in `src/tests/crash_regressions.rs` ([#266](https://github.com/Deliveos/nori/pull/266); fixes [#128](https://github.com/Deliveos/nori/issues/128)).
+- **Huge layer surface sizes.**
+    In the smithay version that niri uses, `zwlr_layer_surface_v1.set_size` casts the width and height to `i32`, so a value above `i32::MAX` wraps to a negative one and builds a size that fails a debug assertion.
+    So clients that aren't sandboxed (niri doesn't offer layer-shell to sandboxed ones) can panic builds with debug assertions (the dev profile and `cargo test`); release builds don't make that check.
+    The smithay fork clamps layer sizes above `i32::MAX` to `i32::MAX`, with the test `huge_layer_surface_size` in `src/tests/crash_regressions.rs` ([#266](https://github.com/Deliveos/nori/pull/266); fixes [#128](https://github.com/Deliveos/nori/issues/128)).
+    The same fix covered negative sizes in `wl_surface.damage` and `zwp_text_input_v3.set_cursor_rectangle`, and an earlier one a negative `xdg_positioner.set_parent_size` ([#122](https://github.com/Deliveos/nori/pull/122); fixes [#104](https://github.com/Deliveos/nori/issues/104)).
+    smithay itself guards against those since its commit `d09642cc`, which niri's smithay version has since the upstream merge in [#296](https://github.com/Deliveos/nori/pull/296), so they are no longer a difference; their tests in the same file stay, and a negative parent size now gets the `invalid_input` protocol error.
 - **A second toplevel or layer surface for one `wl_surface`.**
     smithay accepts a second `xdg_toplevel` for a surface that already has one (`get_toplevel` twice, or through a second `xdg_surface`), and a second layer surface the same way.
     When the first one isn't mapped yet, niri then hits an `assert!`, so any client (sandboxed ones through xdg-shell) can take the session down with two requests; when it is mapped, niri tracks a second window or layer surface for the same `wl_surface`.
@@ -190,7 +184,7 @@ A crash of the compositor ends the whole session.
     The test is `virtual_keyboard_keymap_larger_than_its_file` in `src/tests/crash_regressions.rs`; the checks of the file are tested only by the fork's `only_regular_files_are_read` and `files_that_cant_be_mapped_are_rejected`, which nori's CI doesn't run ([#291](https://github.com/Deliveos/nori/pull/291); fixes [#183](https://github.com/Deliveos/nori/issues/183)).
 
 Most crash fixes from the older work (output positions, workspaces, the window switcher click, clipboard writer threads) come with client-server regression tests in `src/tests/crash_regressions.rs`, which niri doesn't have ([4a000d50](https://github.com/Deliveos/nori/commit/4a000d504c9ab0fd8b7c731a004a90a68b353dd7)); the spring fix has unit tests, the hotkey overlay fix has only a unit test of its precondition (it doesn't call `render()`), and the `stop-cast` and custom mode fixes have none.
-Of the later crash fixes above, the IPC request limit and both `xdg_positioner` fixes have cases in that file, and the DisplayConfig scale fix has a unit test in `src/dbus/mutter_display_config.rs`.
+Of the later crash fixes above, the IPC request limit and the `xdg_positioner` overflow fix have cases in that file, and the DisplayConfig scale fix has a unit test in `src/dbus/mutter_display_config.rs`.
 Entries added after these say in the entry itself where their test is, or that there is none.
 
 ## Freeze and hang fixes
@@ -258,9 +252,6 @@ The spawn fix is about a background thread that never finished.
 - **Exit dialog at the lock screen.**
     In niri, an exit confirmation dialog that is open when the session locks keeps keyboard focus, so if the next key pressed at the lock screen is Enter, niri quits and the session ends.
     nori closes the dialog when locking starts ([85ecb150](https://github.com/Deliveos/nori/commit/85ecb150d83fa2a105656ef287c55d575ebb550e); fixes [#5](https://github.com/Deliveos/nori/issues/5)).
-- **Locking while nori's VT is inactive.**
-    In niri, a lock request made while its VT is not active (for example a before-sleep locker while the user is on another VT) fails, because nothing is rendered, and on return the desktop is shown unlocked.
-    nori keeps the session in the locking state and finishes locking after switching back to its VT ([ae2d2351](https://github.com/Deliveos/nori/commit/ae2d235147b37fb5fc704f343dcdc41a5a1e72ea); fixes [#6](https://github.com/Deliveos/nori/issues/6)).
 - **Window screencasts while locked.**
     niri keeps rendering window screencasts and ext-image-copy captures of a window while the session is locked, so they show the window behind the lock screen; monitor casts show the lock screen.
     nori doesn't render window casts while the session is locked: not on output redraws ([5b90ed14](https://github.com/Deliveos/nori/commit/5b90ed146fd473ee84c5eb1c36af9412150cbc6c); fixes [#19](https://github.com/Deliveos/nori/issues/19)), and not on redraws that PipeWire asks for or on retargeting a dynamic cast to a window ([#137](https://github.com/Deliveos/nori/pull/137); fixes [#134](https://github.com/Deliveos/nori/issues/134)).
@@ -353,9 +344,6 @@ The spawn fix is about a background thread that never finished.
 - **Per-workspace `default-column-display`.**
     In niri, a new window gets its column display mode from the monitor's first workspace, so `default-column-display` in a named workspace's `layout {}` block works only when that workspace is the monitor's first one, and then applies to new windows on all of the monitor's workspaces.
     nori applies the target workspace's options before creating the column ([a31350cd](https://github.com/Deliveos/nori/commit/a31350cd6c77d3f3789a723a99f210684e4bcb6f); fixes [#22](https://github.com/Deliveos/nori/issues/22)).
-- **`move-column-to-workspace` to another monitor with a floating window.**
-    When the focused window is floating and the referenced workspace is on another monitor, niri moves the window to that monitor's active workspace instead of the referenced one, and focuses it even with `--focus false`.
-    nori moves it to the referenced workspace and follows `--focus`, like it does on the same monitor ([#210](https://github.com/Deliveos/nori/pull/210); fixes [#173](https://github.com/Deliveos/nori/issues/173)).
 - **Popups above or left of their window.**
     niri computes the output overlap of popups from the window's top-left corner, so a popup entirely above or left of its window (a tooltip above it, a menu opening upward) never gets `wl_surface.enter` and can be drawn at the wrong scale.
     nori uses an overlap area centered on the window ([#92](https://github.com/Deliveos/nori/pull/92); fixes [#72](https://github.com/Deliveos/nori/issues/72)).
@@ -539,7 +527,7 @@ niri does some bookkeeping on every iteration of its event loop, even when nothi
     To see whether an ext-image-copy-capture session needs new buffer constraints, niri reads the session's size through smithay's `current_constraints()`, which clones all of the constraints (the SHM and DMA-BUF format lists with their modifiers): once per iteration for each output and window capture session, and on each redraw of an output for each cursor capture session on it that waits for a frame.
     nori keeps the size it last sent next to each session and compares with that ([#235](https://github.com/Deliveos/nori/pull/235); fixes [#181](https://github.com/Deliveos/nori/issues/181)), also for the window capture sessions that came with the upstream merge in [#295](https://github.com/Deliveos/nori/pull/295).
 - **Dead output surfaces.**
-    niri prunes dead surfaces from its outputs on every iteration; nori does it on its existing one-second timer ([#62](https://github.com/Deliveos/nori/pull/62); fixes [#56](https://github.com/Deliveos/nori/issues/56)).
+    niri prunes dead surfaces from its outputs on every iteration; nori does it on its existing frame callback timer, which fires once a second, or more often while a window rule sets `offscreen-fps` above 1 ([#62](https://github.com/Deliveos/nori/pull/62); fixes [#56](https://github.com/Deliveos/nori/issues/56)).
 - **Configure state.**
     niri clones and compares every window's configure state on every iteration.
     nori skips setters whose value didn't change and drops a pending state that equals the last one sent ([#70](https://github.com/Deliveos/nori/pull/70); fixes [#52](https://github.com/Deliveos/nori/issues/52)).
@@ -627,7 +615,7 @@ niri does some bookkeeping on every iteration of its event loop, even when nothi
     niri keeps the hotkey overlay's texture for each output after the overlay is closed, and the overlay is shown at startup by default; the issue estimates about 10 MB per output at scale 2.
     nori frees them when the overlay is hidden ([96708679](https://github.com/Deliveos/nori/commit/96708679522003d8d4eb443169e64cd147617647); fixes [#42](https://github.com/Deliveos/nori/issues/42)).
 - **Closing windows.**
-    For every closing window, niri also renders its blocked-out contents into a second window-sized texture (33 MB for a fullscreen 4K window), which is only used with a `block-out-from` rule.
+    For every closing window that no `block-out-from` rule hides (`kind="hide"`), niri also renders its blocked-out contents into a second window-sized texture (33 MB for a fullscreen 4K window), which is only used with a `block-out-from` rule.
     nori does this only for windows with such a rule ([93ffe3bc](https://github.com/Deliveos/nori/commit/93ffe3bc61b0f084caa38da2f17506ecd591b47f), [e9b214ff](https://github.com/Deliveos/nori/commit/e9b214ff5baf6d82e06ae451993e71322a0fefd3); fixes [#36](https://github.com/Deliveos/nori/issues/36)).
 - **Screenshot UI and screen transitions.**
     niri renders every output three times, once per render target, when the screenshot UI opens or a screen transition starts.
@@ -648,9 +636,9 @@ niri does some bookkeeping on every iteration of its event loop, even when nothi
 ## Building and packaging
 
 - **smithay fork.**
-    niri builds smithay and smithay-drm-extras from [Smithay/smithay](https://github.com/Smithay/smithay) at `65aa86fa`.
-    nori builds them from [Deliveos/smithay](https://github.com/Deliveos/smithay) at `ea0a6680`, on its `nori` branch: the same version plus the `xdg_positioner` fixes for [#90](https://github.com/Deliveos/nori/issues/90) and [#104](https://github.com/Deliveos/nori/issues/104), the negative size fixes for [#128](https://github.com/Deliveos/nori/issues/128), reading virtual keyboard keymaps instead of mapping them, only from regular files that can be mapped and with a 1 MiB limit, for [#183](https://github.com/Deliveos/nori/issues/183), starting a drag only for the client that got the click, for [#153](https://github.com/Deliveos/nori/issues/153), and keeping the list of all surfaces in a set, for [#154](https://github.com/Deliveos/nori/issues/154).
-    Builds that fetch or vendor the dependencies, including the Nix flake, get smithay from there, so the pinned fork commits have to stay reachable from a branch or tag of the fork ([#101](https://github.com/Deliveos/nori/pull/101), [#122](https://github.com/Deliveos/nori/pull/122), [#266](https://github.com/Deliveos/nori/pull/266), [#286](https://github.com/Deliveos/nori/pull/286), [#291](https://github.com/Deliveos/nori/pull/291), [#295](https://github.com/Deliveos/nori/pull/295)).
+    niri builds smithay and smithay-drm-extras from [Smithay/smithay](https://github.com/Smithay/smithay) at `54cf9c10`.
+    nori builds them from [Deliveos/smithay](https://github.com/Deliveos/smithay) at `86c08684`, on its `nori` branch: the same version plus the `xdg_positioner` overflow fixes for [#90](https://github.com/Deliveos/nori/issues/90), the layer surface size fix for [#128](https://github.com/Deliveos/nori/issues/128), reading virtual keyboard keymaps instead of mapping them, only from regular files that can be mapped and with a 1 MiB limit, for [#183](https://github.com/Deliveos/nori/issues/183), starting a drag only for the client that got the click, for [#153](https://github.com/Deliveos/nori/issues/153), and keeping the list of all surfaces in a set, for [#154](https://github.com/Deliveos/nori/issues/154).
+    Builds that fetch or vendor the dependencies, including the Nix flake, get smithay from there, so the pinned fork commits have to stay reachable from a branch or tag of the fork ([#101](https://github.com/Deliveos/nori/pull/101), [#122](https://github.com/Deliveos/nori/pull/122), [#266](https://github.com/Deliveos/nori/pull/266), [#286](https://github.com/Deliveos/nori/pull/286), [#291](https://github.com/Deliveos/nori/pull/291), [#295](https://github.com/Deliveos/nori/pull/295), [#296](https://github.com/Deliveos/nori/pull/296)).
     Switching back to upstream smithay once the fixes are there is tracked in [#105](https://github.com/Deliveos/nori/issues/105).
 - **PKGBUILD for the AUR.**
     The `niri` package in Arch's extra repository and `niri-git` in the AUR build upstream niri.
@@ -683,6 +671,7 @@ Upstream's own changes are not listed in this file.
 | [#117](https://github.com/Deliveos/nori/pull/117) | [e19df12](https://github.com/niri-wm/niri/commit/e19df12cf81ffe805609fee497da1a097066ad2f)..[9d8f4f8](https://github.com/niri-wm/niri/commit/9d8f4f89f6a075a04ed24af5f13829d0bdba5b85) (18 commits) | 2026-10-26 |
 | [#268](https://github.com/Deliveos/nori/pull/268) | [9d8f4f8](https://github.com/niri-wm/niri/commit/9d8f4f89f6a075a04ed24af5f13829d0bdba5b85)..[a8562a1](https://github.com/niri-wm/niri/commit/a8562a1126922ed4c1c94d34c1dbb26633491d05) (20 commits) | 2026-11-03 |
 | [#295](https://github.com/Deliveos/nori/pull/295) | [a8562a1](https://github.com/niri-wm/niri/commit/a8562a1126922ed4c1c94d34c1dbb26633491d05)..[7f81a7f](https://github.com/niri-wm/niri/commit/7f81a7f77b0e93464645232bd15ba2dc43ca3782) (34 commits) | 2026-11-10 |
+| [#296](https://github.com/Deliveos/nori/pull/296) | [7f81a7f](https://github.com/niri-wm/niri/commit/7f81a7f77b0e93464645232bd15ba2dc43ca3782)..[0e0d706](https://github.com/niri-wm/niri/commit/0e0d706c3bb7efec978ae4d16190a1c85755dbea) (68 commits) | 2026-11-30 |
 
 To see the upstream commits that nori doesn't have yet, run `git fetch https://github.com/niri-wm/niri main` and then `git log --oneline HEAD..FETCH_HEAD`.
 
