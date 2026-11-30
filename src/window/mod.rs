@@ -53,7 +53,7 @@ pub struct ResolvedWindowRules {
     pub default_floating_position: Option<FloatingPosition>,
 
     /// Output to open this window on.
-    pub open_on_output: Option<String>,
+    pub open_on_output: Vec<String>,
 
     /// Workspace to open this window on.
     pub open_on_workspace: Option<String>,
@@ -125,6 +125,9 @@ pub struct ResolvedWindowRules {
 
     /// Override whether to set the Tiled xdg-toplevel state on the window.
     pub tiled_state: Option<bool>,
+
+    /// Keep sending frame callbacks at this FPS even when this window is invisible.
+    pub offscreen_fps: f64,
 
     /// Background effect configuration.
     pub background_effect: BackgroundEffect,
@@ -235,8 +238,8 @@ impl ResolvedWindowRules {
                     resolved.default_floating_position = Some(x);
                 }
 
-                if let Some(x) = rule.open_on_output.as_deref() {
-                    open_on_output = Some(x);
+                if !rule.open_on_output.is_empty() {
+                    open_on_output = Some(&rule.open_on_output);
                 }
 
                 if let Some(x) = rule.open_on_workspace.as_deref() {
@@ -315,6 +318,9 @@ impl ResolvedWindowRules {
                 if let Some(x) = rule.tiled_state {
                     resolved.tiled_state = Some(x);
                 }
+                if let Some(x) = rule.offscreen_fps {
+                    resolved.offscreen_fps = x.0;
+                }
 
                 resolved
                     .background_effect
@@ -323,7 +329,7 @@ impl ResolvedWindowRules {
                 resolved.popups.merge_with(&rule.popups);
             }
 
-            resolved.open_on_output = open_on_output.map(|x| x.to_owned());
+            resolved.open_on_output = open_on_output.into_iter().flatten().cloned().collect();
             resolved.open_on_workspace = open_on_workspace.map(|x| x.to_owned());
         });
 

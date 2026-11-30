@@ -3,7 +3,7 @@ use smithay::backend::input::InputTime;
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::element::Element;
 use smithay::backend::renderer::utils::RendererSurfaceStateUserData;
-use smithay::reexports::wayland_protocols::xdg::shell::client::xdg_surface;
+use smithay::reexports::wayland_protocols::xdg::shell::client::{xdg_positioner, xdg_surface};
 use smithay::reexports::wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::Layer;
 use smithay::reexports::wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1;
 use smithay::reexports::wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Anchor;
@@ -315,11 +315,14 @@ fn negative_popup_positioner_parent_size() {
     let id = f.add_client();
 
     // smithay stored the parent size unchecked, and building a negative Size fails a debug assert.
+    // Now it refuses the size with a protocol error.
     let state = &mut f.client(id).state;
     let xdg_wm_base = state.xdg_wm_base.as_ref().unwrap();
     let positioner = xdg_wm_base.create_positioner(&state.qh, ());
     positioner.set_parent_size(-1, -1);
-    f.double_roundtrip(id);
+    let invalid_input = xdg_positioner::Error::InvalidInput as u32;
+    assert_protocol_error(&mut f, id, &positioner, invalid_input);
+    assert_niri_alive(&mut f);
 }
 
 #[test]

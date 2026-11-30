@@ -199,10 +199,8 @@ fn animated_cursor_redraws_when_its_frame_changes() {
     assert_ne!(state.frame_callback_sequence, sequence);
     assert!(state.cursor_frame_timer.is_some());
 
-    // A skipped render that queues no vblank doesn't arm the timer again, so the output doesn't
-    // keep redrawing. The headless backend never skips a render, so skip it by turning the
-    // monitors off. (A render skipped after an error rendering or queueing the frame arms it, but
-    // only the TTY backend has those errors.)
+    // A render skipped because the monitors are off doesn't arm the timer again, so the output
+    // doesn't keep redrawing.
     f.niri().monitors_active = false;
     sleep(Duration::from_millis(30));
     f.state.server.dispatch();
