@@ -12,7 +12,16 @@ authors = ["Ivan Molodetskikh <yalterz@gmail.com>"]
 license = "GPL-3.0-or-later"
 edition = "2021"
 repository = "https://github.com/Deliveos/nori"
-rust-version = "1.87"
+rust-version = "1.88"
+
+[workspace.lints.clippy]
+new_without_default = "allow"
+collapsible_match = "allow"
+needless_bool = "allow"
+
+# Silence, Clippy
+# A Smithay user is talking
+too_many_arguments = "allow"
 
 [workspace.dependencies]
 anyhow = "1.0.104"
@@ -27,18 +36,18 @@ tracy-client = { version = "0.18.5", default-features = false }
 
 [workspace.dependencies.smithay]
 # version = "0.4.1"
-# Smithay 65aa86f plus the xdg_positioner fixes for #90 and #104, the negative Size fixes for #128,
-# the virtual keyboard keymap fixes for #183, the start_drag client check for #153, and the set of
-# surfaces for #154, from the fork's long-lived `nori` branch. Switch back to Smithay/smithay once
+# Smithay 54cf9c1 plus the xdg_positioner overflow fixes for #90, the layer surface size fix for
+# #128, the virtual keyboard keymap fixes for #183, the start_drag client check for #153, and the set
+# of surfaces for #154, from the fork's long-lived `nori` branch. Switch back to Smithay/smithay once
 # the fixes are upstream (#105).
 git = "https://github.com/Deliveos/smithay.git"
-rev = "ea0a66801de71e69a2eabeae410b047b0876720b"
+rev = "86c08684f3ba725298ced9d3accc567c99e6aeca"
 default-features = false
 
 [workspace.dependencies.smithay-drm-extras]
 # version = "0.1.0"
 git = "https://github.com/Deliveos/smithay.git"
-rev = "ea0a66801de71e69a2eabeae410b047b0876720b"
+rev = "86c08684f3ba725298ced9d3accc567c99e6aeca"
 # path = "../smithay/smithay-drm-extras"
 
 [package]
@@ -155,9 +164,8 @@ profile-with-tracy-allocations = ["profile-with-tracy"]
 # Enables dinit integration (global environment).
 dinit = []
 
-[lints.clippy]
-new_without_default = "allow"
-collapsible_match = "allow"
+[lints]
+workspace = true
 
 [profile.release]
 debug = "line-tables-only"

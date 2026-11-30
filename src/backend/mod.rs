@@ -122,14 +122,6 @@ impl Backend {
         }
     }
 
-    pub fn is_session_active(&self) -> bool {
-        match self {
-            Backend::Tty(tty) => tty.is_session_active(),
-            Backend::Winit(_) => true,
-            Backend::Headless(_) => true,
-        }
-    }
-
     pub fn change_vt(&mut self, vt: i32) {
         match self {
             Backend::Tty(tty) => tty.change_vt(vt),
@@ -192,8 +184,16 @@ impl Backend {
     pub fn set_monitors_active(&mut self, active: bool) {
         match self {
             Backend::Tty(tty) => tty.set_monitors_active(active),
-            Backend::Winit(_) => (),
+            Backend::Winit(winit) => winit.set_monitors_active(active),
             Backend::Headless(_) => (),
+        }
+    }
+
+    pub fn is_active(&self) -> bool {
+        match self {
+            Backend::Tty(tty) => tty.is_active(),
+            Backend::Winit(_) => true,
+            Backend::Headless(_) => true,
         }
     }
 

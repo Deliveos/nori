@@ -37,10 +37,11 @@ pub struct ClosingWindow {
     /// can be used instead.
     buffer_with_blocked_out_bg: Option<TextureBuffer<GlesTexture>>,
 
-    /// Blocked-out contents of the window.
+    /// Blocked-out contents and their buffer offset.
     ///
-    /// Only rendered when `block_out_from` is set, since only then is it ever shown.
-    blocked_out_buffer: Option<TextureBuffer<GlesTexture>>,
+    /// Only rendered when `block_out_from` is set and doesn't hide the window, since only then is
+    /// it ever shown.
+    blocked_out_buffer: Option<(TextureBuffer<GlesTexture>, Point<f64, Logical>)>,
 
     /// Where the window should be blocked out from.
     block_out_from: Option<BlockOutFrom>,
@@ -56,9 +57,6 @@ pub struct ClosingWindow {
 
     /// How much the texture with blocked-out bg should be offset.
     buffer_with_blocked_out_bg_offset: Point<f64, Logical>,
-
-    /// How much the blocked-out texture should be offset.
-    blocked_out_buffer_offset: Point<f64, Logical>,
 
     /// The closing animation.
     anim_state: AnimationState,
@@ -153,13 +151,13 @@ impl ClosingWindow {
             } else {
                 (None, Point::default())
             };
-        let (blocked_out_buffer, blocked_out_buffer_offset) = if snapshot.block_out_from.is_some() {
-            let (buffer, offset) = render_to_texture(snapshot.blocked_out_contents)
-                .context("error rendering blocked-out contents")?;
-            (Some(buffer), offset)
-        } else {
-            (None, Point::default())
-        };
+        // Only shown with a block-out-from rule that doesn't hide the window. Both block-out
+        // targets include screencasts.
+        let blocked_out_buffer = (snapshot.block_out_from.is_some()
+            && !RenderTarget::Screencast.should_hide(snapshot.block_out_from))
+        .then(|| render_to_texture(snapshot.blocked_out_contents))
+        .transpose()
+        .context("error rendering blocked-out contents")?;
 
         Ok(Self {
             buffer,
@@ -170,7 +168,6 @@ impl ClosingWindow {
             pos,
             buffer_offset,
             buffer_with_blocked_out_bg_offset,
-            blocked_out_buffer_offset,
             anim_state: AnimationState::new(blocker, anim),
             random_seed: fastrand::f32(),
         })
@@ -200,19 +197,15 @@ impl ClosingWindow {
         ctx: RenderCtx<GlesRenderer>,
         view_rect: Rectangle<f64, Logical>,
         scale: Scale<f64>,
-    ) -> ClosingWindowRenderElement {
-        let blocked_out = self
-            .blocked_out_buffer
-            .as_ref()
-            .filter(|_| ctx.target.should_block_out(self.block_out_from));
-        let (buffer, offset) = if let Some(blocked_out) = blocked_out {
-            (blocked_out, self.blocked_out_buffer_offset)
-        } else if let Some(with_blocked_out_bg) = self
-            .buffer_with_blocked_out_bg
-            .as_ref()
-            .filter(|_| ctx.target != RenderTarget::Output)
-        {
-            (with_blocked_out_bg, self.buffer_with_blocked_out_bg_offset)
+    ) -> Option<ClosingWindowRenderElement> {
+        let (buffer, offset) = if ctx.target.should_block_out(self.block_out_from) {
+            let (buffer, offset) = self.blocked_out_buffer.as_ref()?;
+            (buffer, *offset)
+        } else if ctx.target != RenderTarget::Output && self.buffer_with_blocked_out_bg.is_some() {
+            (
+                self.buffer_with_blocked_out_bg.as_ref().unwrap(),
+                self.buffer_with_blocked_out_bg_offset,
+            )
         } else {
             (&self.buffer, self.buffer_offset)
         };
@@ -239,7 +232,7 @@ impl ClosingWindow {
                     Relocate::Relative,
                 );
 
-                return elem.into();
+                return Some(elem.into());
             }
             AnimationState::Animating(anim) => anim,
         };
@@ -275,7 +268,7 @@ impl ClosingWindow {
             let geo_to_tex =
                 Mat3::from_translation(-tex_loc / tex_size) * Mat3::from_scale(geo_size / tex_size);
 
-            return ShaderRenderElement::new(
+            let elem = ShaderRenderElement::new(
                 ProgramType::Close,
                 view_rect.size,
                 None,
@@ -292,8 +285,8 @@ impl ClosingWindow {
                 HashMap::from([(String::from("niri_tex"), buffer.texture().clone())]),
                 Kind::Unspecified,
             )
-            .with_location(Point::from((0., 0.)))
-            .into();
+            .with_location(Point::from((0., 0.)));
+            return Some(elem.into());
         }
 
         let elem = TextureRenderElement::from_texture_buffer(
@@ -322,6 +315,6 @@ impl ClosingWindow {
             Relocate::Relative,
         );
 
-        elem.into()
+        Some(elem.into())
     }
 }
