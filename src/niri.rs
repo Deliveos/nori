@@ -191,7 +191,7 @@ use crate::ui::screen_transition::{self, ScreenTransition};
 use crate::ui::screenshot_ui::{OutputScreenshot, ScreenshotUi, ScreenshotUiRenderElement};
 use crate::utils::listening_socket::{insert_listening_socket, OnAcceptError};
 use crate::utils::scale::{closest_representable_scale, guess_monitor_scale};
-use crate::utils::spawning::{CHILD_DISPLAY, CHILD_ENV};
+use crate::utils::spawning::{self, CHILD_DISPLAY, CHILD_ENV};
 use crate::utils::surface_roots::SurfaceRoots;
 use crate::utils::vblank_throttle::VBlankThrottle;
 use crate::utils::watcher::Watcher;
@@ -812,6 +812,7 @@ impl KeyboardFocus {
 pub struct State {
     pub backend: Backend,
     pub niri: Niri,
+    pub spawner: spawning::Spawner,
 }
 
 impl State {
@@ -844,6 +845,8 @@ impl State {
             Backend::Tty(tty)
         };
 
+        let spawner = spawning::Spawner::new();
+
         let mut niri = Niri::new(
             config.clone(),
             event_loop,
@@ -855,7 +858,11 @@ impl State {
         );
         backend.init(&mut niri);
 
-        let mut state = Self { backend, niri };
+        let mut state = Self {
+            backend,
+            niri,
+            spawner,
+        };
 
         // Load the xkb_file config option if set by the user.
         state.load_xkb_file();
@@ -1109,6 +1116,8 @@ impl State {
     }
 
     pub fn move_cursor(&mut self, location: Point<f64, Logical>) {
+        let location = self.maybe_clamp_to_window_grabbing_mouse(location);
+
         let mut under = match self.niri.pointer_visibility {
             PointerVisibility::Disabled => PointContents::default(),
             _ => self.niri.contents_under(location),
@@ -8499,8 +8508,6 @@ fn check_xkb_names(xkb: &XkbConfig) -> anyhow::Result<()> {
 /// This makes a blocking D-Bus call.
 #[cfg(feature = "dbus")]
 fn take_power_key_inhibitor() -> anyhow::Result<zbus::zvariant::OwnedFd> {
-    use smithay::reexports::rustix::io::{fcntl_setfd, FdFlags};
-
     let conn = zbus::blocking::Connection::system()?;
 
     let message = conn.call_method(
@@ -8514,7 +8521,7 @@ fn take_power_key_inhibitor() -> anyhow::Result<zbus::zvariant::OwnedFd> {
     let fd: zbus::zvariant::OwnedFd = message.body().deserialize()?;
 
     // Don't leak the fd to child processes.
-    if let Err(err) = fcntl_setfd(&fd, FdFlags::CLOEXEC) {
+    if let Err(err) = spawning::set_cloexec(&fd) {
         warn!("error setting CLOEXEC on inhibit fd: {err:?}");
     };
 
