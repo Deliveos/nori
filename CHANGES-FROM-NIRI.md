@@ -6,7 +6,7 @@ Each entry links to the pull requests or commits that made the change and to the
 
 Pull requests that change how nori behaves compared with niri update this file in the same pull request (see [CONTRIBUTING.md](CONTRIBUTING.md#writing-pull-requests)).
 
-- **Upstream base:** nori contains upstream niri up to [0e0d706](https://github.com/niri-wm/niri/commit/0e0d706c3bb7efec978ae4d16190a1c85755dbea), merged in [#296](https://github.com/Deliveos/nori/pull/296).
+- **Upstream base:** nori contains upstream niri up to [531038d](https://github.com/niri-wm/niri/commit/531038d81871ab68c5d279156333ff52bee4df4b), merged in [#297](https://github.com/Deliveos/nori/pull/297).
     Later upstream commits are not in nori until the next merge (see [Upstream merges](#upstream-merges)).
 - **Older work:** the first fixes were made in an earlier repository and moved here in [#1](https://github.com/Deliveos/nori/pull/1).
     Their commit messages use that repository's issue and pull request numbers ("Fixes #N", "Merge pull request #N"), which don't match the numbers here.
@@ -64,7 +64,7 @@ nori renames the names that users and other programs see ([#78](https://github.c
     There is no fallback to the niri paths: with neither file present, nori writes a default config to the user path.
 - Environment: `NORI_SOCKET`, `NORI_CONFIG` and `NORI_DISABLE_SYSTEM_MANAGER_NOTIFY`; for builds, `NORI_BUILD_VERSION_STRING` and `NORI_BUILD_COMMIT`.
     Tools that read `NIRI_SOCKET`, including ones built on upstream's `niri-ipc` crate, don't find the socket until they are updated.
-- The IPC socket is `nori.<wayland display>.<pid>.sock`, `XDG_CURRENT_DESKTOP` is `nori` (so xdg-desktop-portal reads `nori-portals.conf`), and spawned programs run in `app-nori-*` systemd scopes.
+- The IPC socket is `nori.<wayland display>.<pid>.sock`, `XDG_CURRENT_DESKTOP` is `nori` (so xdg-desktop-portal reads `nori-portals.conf`), and spawned programs run in `nori-spawn-*` systemd scopes, started from a helper process named `nori-spawnserver` (`app-nori-*` scopes before [#297](https://github.com/Deliveos/nori/pull/297)).
 - Session files: `nori-session`, `nori.service`, `nori-shutdown.target`, `nori.desktop` (shown as "Nori"), and the dinit services `nori` and `nori.target`.
 - Packaging: `nori.spec.rpkg`, the Nix flake packages `nori` and `nori-debug`, the Cargo RPM and deb metadata, and the release asset `nori-<version>-vendored-dependencies.tar.xz`.
 - Internal names stay niri to keep upstream merges simple: the crates (`niri`, `niri-config`, `niri-ipc`, `niri-visual-tests`), source paths and types, the `niri` log target of library messages (startup messages of the binary use `nori`), the `niri_*` uniforms of custom shaders, and the pages in `docs/wiki/`.
@@ -191,15 +191,10 @@ Entries added after these say in the entry itself where their test is, or that t
 
 The gamma, blur, opaque region and suspend fixes follow rule 2 in [AGENTS.md](AGENTS.md#3-golden-rules): don't block the main thread.
 The xwayland-satellite fix bounds a wait on the main thread to 2 seconds.
-The spawn fix is about a background thread that never finished.
 
 - **`load-config-file` over IPC with a path on a stalled mount.**
     niri checks that the path given to `nori msg action load-config-file --path` is a file with a `stat` on the main thread, so a path on a stalled network or FUSE mount freezes the compositor until `stat` returns.
     nori makes this check on a thread; the reply is the same as before ([#219](https://github.com/Deliveos/nori/pull/219); fixes [#159](https://github.com/Deliveos/nori/issues/159)).
-- **Spawning a program whose exec fails.**
-    With the systemd feature (on by default), niri's spawner thread hangs forever when the exec of a spawned program fails, for example because the program is missing: each failed spawn leaves a thread and a process behind, and the error is never logged.
-    In nori the intermediate child waits on its pipe with a 2-second timeout, so the spawn returns the error after about 2 seconds and nori logs it ([9029b62d](https://github.com/Deliveos/nori/commit/9029b62d31c2d32304e70ece335ddf03a9f7fb3d); fixes [#17](https://github.com/Deliveos/nori/issues/17)).
-    A worry that this timeout could leave spawned programs in nori's own cgroup ([#80](https://github.com/Deliveos/nori/issues/80)) was checked and closed as not planned.
 - <a id="xwayland-satellite-test"></a>**xwayland-satellite that doesn't exit on the on-demand test.**
     At startup, and on a config reload that changes the `xwayland-satellite` section while the integration isn't running (it was `off`, or an earlier test or socket setup failed), niri runs the configured program with `--test-listenfd-support` on the main thread and waits for it to exit with no time limit, so a `path` to a program that doesn't exit on these arguments hangs startup or freezes the compositor on such a reload.
     nori kills the program after 2 seconds and disables the integration, as when the test fails; startup or such a reload still waits for those 2 seconds.
@@ -672,6 +667,7 @@ Upstream's own changes are not listed in this file.
 | [#268](https://github.com/Deliveos/nori/pull/268) | [9d8f4f8](https://github.com/niri-wm/niri/commit/9d8f4f89f6a075a04ed24af5f13829d0bdba5b85)..[a8562a1](https://github.com/niri-wm/niri/commit/a8562a1126922ed4c1c94d34c1dbb26633491d05) (20 commits) | 2026-11-03 |
 | [#295](https://github.com/Deliveos/nori/pull/295) | [a8562a1](https://github.com/niri-wm/niri/commit/a8562a1126922ed4c1c94d34c1dbb26633491d05)..[7f81a7f](https://github.com/niri-wm/niri/commit/7f81a7f77b0e93464645232bd15ba2dc43ca3782) (34 commits) | 2026-11-10 |
 | [#296](https://github.com/Deliveos/nori/pull/296) | [7f81a7f](https://github.com/niri-wm/niri/commit/7f81a7f77b0e93464645232bd15ba2dc43ca3782)..[0e0d706](https://github.com/niri-wm/niri/commit/0e0d706c3bb7efec978ae4d16190a1c85755dbea) (68 commits) | 2026-11-30 |
+| [#297](https://github.com/Deliveos/nori/pull/297) | [0e0d706](https://github.com/niri-wm/niri/commit/0e0d706c3bb7efec978ae4d16190a1c85755dbea)..[531038d](https://github.com/niri-wm/niri/commit/531038d81871ab68c5d279156333ff52bee4df4b) (5 commits) | 2026-12-04 |
 
 To see the upstream commits that nori doesn't have yet, run `git fetch https://github.com/niri-wm/niri main` and then `git log --oneline HEAD..FETCH_HEAD`.
 
