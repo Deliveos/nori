@@ -23,6 +23,7 @@ mod output_management;
 mod pick;
 mod pointer_inactivity;
 mod pointer_redraws;
+mod pointer_warping;
 mod remove_output;
 mod screenshot;
 mod session_lock;
