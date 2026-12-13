@@ -6,7 +6,7 @@ Each entry links to the pull requests or commits that made the change and to the
 
 Pull requests that change how nori behaves compared with niri update this file in the same pull request (see [CONTRIBUTING.md](CONTRIBUTING.md#writing-pull-requests)).
 
-- **Upstream base:** nori contains upstream niri up to [531038d](https://github.com/niri-wm/niri/commit/531038d81871ab68c5d279156333ff52bee4df4b), merged in [#297](https://github.com/Deliveos/nori/pull/297).
+- **Upstream base:** nori contains upstream niri up to [87b8944](https://github.com/niri-wm/niri/commit/87b894424e1e190517690de099542679a0eddb97), merged in [#299](https://github.com/Deliveos/nori/pull/299).
     Later upstream commits are not in nori until the next merge (see [Upstream merges](#upstream-merges)).
 - **Older work:** the first fixes were made in an earlier repository and moved here in [#1](https://github.com/Deliveos/nori/pull/1).
     Their commit messages use that repository's issue and pull request numbers ("Fixes #N", "Merge pull request #N"), which don't match the numbers here.
@@ -158,10 +158,10 @@ A crash of the compositor ends the whole session.
     nori disconnects such a client with a protocol error (`already_constructed` on the `xdg_surface`, or `invalid_surface_state` on the new layer surface), and has four regression tests for it in `src/tests/crash_regressions.rs` ([#197](https://github.com/Deliveos/nori/pull/197); fixes [#144](https://github.com/Deliveos/nori/issues/144)).
 - **Errors accepting connections.**
     In niri, an `accept()` error other than "would block" on the IPC socket, the Wayland socket or a security-context socket ends the event loop, and so the session, for example when it runs out of file descriptors (`EMFILE`).
-    A security context whose socket can't be polled (a regular file) also panics.
+    Before upstream [0a4060e](https://github.com/niri-wm/niri/commit/0a4060e40ea43000dbcab8a37e0e9af307e9bbfc), a security context whose socket can't be polled (a regular file) also made niri panic; the smithay version it brought disconnects a client whose listen fd isn't a listening socket with the `invalid_listen_fd` protocol error, and ignores a security context whose close fd is neither a pipe nor a socket, in niri and nori alike.
     nori retries right away after `EINTR` and `ECONNABORTED`; after other errors it logs a warning and stops accepting on that socket for 1 second, except on a security-context socket, which comes from a client: nori closes that one, so its client has to create a new security context.
-    A security context whose socket can't be polled is dropped with a warning.
-    The tests are `security_context_with_unusable_listen_fd` in `src/tests/crash_regressions.rs`, and `accept_error_actions` and `source_does_not_keep_the_event_loop_alive` in `src/utils/listening_socket.rs` ([#209](https://github.com/Deliveos/nori/pull/209); fixes [#149](https://github.com/Deliveos/nori/issues/149)).
+    A security context whose socket still can't be polled is dropped with a warning.
+    The tests are `security_context_with_unusable_listen_fd` in `src/tests/crash_regressions.rs` (it now checks the protocol error), and `accept_error_actions` and `source_does_not_keep_the_event_loop_alive` in `src/utils/listening_socket.rs` ([#209](https://github.com/Deliveos/nori/pull/209); fixes [#149](https://github.com/Deliveos/nori/issues/149)).
 - **NUL bytes in hotkey overlay titles.**
     A bind's `hotkey-overlay-title`, and the command of a `spawn` or `spawn-sh` bind that the hotkey overlay lists, can contain a NUL byte (`"\u{0}"`), and niri passes these titles to pango when it shows the overlay or reads it to a screen reader.
     glib's string conversion for pango panics on a NUL byte in builds with debug assertions (the dev profile and `cargo test`); release builds don't make that check.
@@ -505,6 +505,7 @@ niri does some bookkeeping on every iteration of its event loop, even when nothi
 - **Tiled state.**
     niri recomputes every window's tiled state on every iteration.
     nori updates it when its inputs change: decoration requests, window rule changes, mapping, and config reloads ([80fa2573](https://github.com/Deliveos/nori/commit/80fa25737cd83da302e2664bef83bbb6abcc30c0), [f364ab12](https://github.com/Deliveos/nori/commit/f364ab12da5bb2f8645d7a983bcf049025656a45); fixes [#41](https://github.com/Deliveos/nori/issues/41)).
+    The same niri function also marks windows that are no longer shown as invisible, for the suspended toplevel state; nori still does that on every iteration, as niri does ([#299](https://github.com/Deliveos/nori/pull/299)).
 - **Pointer inactivity timer.**
     With `cursor { hide-after-inactive-ms }`, niri removes and recreates a timer on every iteration with pointer activity.
     nori keeps one timer that reschedules itself ([3b5388f2](https://github.com/Deliveos/nori/commit/3b5388f2fb71029fba5b72650f3ea7de0501cea2); fixes [#40](https://github.com/Deliveos/nori/issues/40)).
@@ -619,8 +620,8 @@ niri does some bookkeeping on every iteration of its event loop, even when nothi
     niri creates a DRM property blob for each gamma ramp (`GAMMA_LUT`, or `CTM` as a fallback) and destroys the previous one when it sets a new one, but not the last one when the output is unplugged, so each unplug with a ramp set (for example while a night-light tool runs) leaks one blob in the kernel until niri exits, `gamma_lut_size` × 8 bytes for `GAMMA_LUT`.
     nori destroys it when the output is disconnected ([#228](https://github.com/Deliveos/nori/pull/228); fixes [#162](https://github.com/Deliveos/nori/issues/162)).
 - **Layer surfaces of unplugged outputs.**
-    niri keeps an entry for each layer surface (bar, wallpaper) of an output that is removed, one more on each unplug.
-    nori removes them with the output ([0280b8b2](https://github.com/Deliveos/nori/commit/0280b8b2f20e84788b614db46d6face684804b44); fixes [#18](https://github.com/Deliveos/nori/issues/18)).
+    niri keeps an entry for each layer surface (bar, wallpaper) of an output that is removed until the client destroys that layer surface; before upstream [cdd93aa](https://github.com/niri-wm/niri/commit/cdd93aa124872d7e6e13a8bac95522e688d7583d) it kept them until niri exited, one more on each unplug.
+    nori removes them with the output, so a client that keeps its closed layer surface doesn't keep the entry either ([0280b8b2](https://github.com/Deliveos/nori/commit/0280b8b2f20e84788b614db46d6face684804b44); fixes [#18](https://github.com/Deliveos/nori/issues/18)).
 - **Cursor pixels.**
     The Xcursor parser returns every frame's pixels in two byte orders, and niri keeps both for every loaded cursor although it reads only one.
     nori frees the unused copy when it loads a cursor, which saves width × height × 4 bytes per frame, for example 576 KiB (48 × 48 × 4 × 64) for a 64-frame animated cursor at size 48 ([#202](https://github.com/Deliveos/nori/pull/202); fixes [#180](https://github.com/Deliveos/nori/issues/180)).
@@ -631,9 +632,9 @@ niri does some bookkeeping on every iteration of its event loop, even when nothi
 ## Building and packaging
 
 - **smithay fork.**
-    niri builds smithay and smithay-drm-extras from [Smithay/smithay](https://github.com/Smithay/smithay) at `54cf9c10`.
-    nori builds them from [Deliveos/smithay](https://github.com/Deliveos/smithay) at `86c08684`, on its `nori` branch: the same version plus the `xdg_positioner` overflow fixes for [#90](https://github.com/Deliveos/nori/issues/90), the layer surface size fix for [#128](https://github.com/Deliveos/nori/issues/128), reading virtual keyboard keymaps instead of mapping them, only from regular files that can be mapped and with a 1 MiB limit, for [#183](https://github.com/Deliveos/nori/issues/183), starting a drag only for the client that got the click, for [#153](https://github.com/Deliveos/nori/issues/153), and keeping the list of all surfaces in a set, for [#154](https://github.com/Deliveos/nori/issues/154).
-    Builds that fetch or vendor the dependencies, including the Nix flake, get smithay from there, so the pinned fork commits have to stay reachable from a branch or tag of the fork ([#101](https://github.com/Deliveos/nori/pull/101), [#122](https://github.com/Deliveos/nori/pull/122), [#266](https://github.com/Deliveos/nori/pull/266), [#286](https://github.com/Deliveos/nori/pull/286), [#291](https://github.com/Deliveos/nori/pull/291), [#295](https://github.com/Deliveos/nori/pull/295), [#296](https://github.com/Deliveos/nori/pull/296)).
+    niri builds smithay and smithay-drm-extras from [Smithay/smithay](https://github.com/Smithay/smithay) at `2bfaac35`.
+    nori builds them from [Deliveos/smithay](https://github.com/Deliveos/smithay) at `3dfb336c`, on its `nori` branch: the same version plus the `xdg_positioner` overflow fixes for [#90](https://github.com/Deliveos/nori/issues/90), the layer surface size fix for [#128](https://github.com/Deliveos/nori/issues/128), reading virtual keyboard keymaps instead of mapping them, only from regular files that can be mapped and with a 1 MiB limit, for [#183](https://github.com/Deliveos/nori/issues/183), starting a drag only for the client that got the click, for [#153](https://github.com/Deliveos/nori/issues/153), and keeping the list of all surfaces in a set, for [#154](https://github.com/Deliveos/nori/issues/154).
+    Builds that fetch or vendor the dependencies, including the Nix flake, get smithay from there, so the pinned fork commits have to stay reachable from a branch or tag of the fork ([#101](https://github.com/Deliveos/nori/pull/101), [#122](https://github.com/Deliveos/nori/pull/122), [#266](https://github.com/Deliveos/nori/pull/266), [#286](https://github.com/Deliveos/nori/pull/286), [#291](https://github.com/Deliveos/nori/pull/291), [#295](https://github.com/Deliveos/nori/pull/295), [#296](https://github.com/Deliveos/nori/pull/296), [#299](https://github.com/Deliveos/nori/pull/299)).
     Switching back to upstream smithay once the fixes are there is tracked in [#105](https://github.com/Deliveos/nori/issues/105).
 - **PKGBUILD for the AUR.**
     The `niri` package in Arch's extra repository and `niri-git` in the AUR build upstream niri.
@@ -668,6 +669,7 @@ Upstream's own changes are not listed in this file.
 | [#295](https://github.com/Deliveos/nori/pull/295) | [a8562a1](https://github.com/niri-wm/niri/commit/a8562a1126922ed4c1c94d34c1dbb26633491d05)..[7f81a7f](https://github.com/niri-wm/niri/commit/7f81a7f77b0e93464645232bd15ba2dc43ca3782) (34 commits) | 2026-11-10 |
 | [#296](https://github.com/Deliveos/nori/pull/296) | [7f81a7f](https://github.com/niri-wm/niri/commit/7f81a7f77b0e93464645232bd15ba2dc43ca3782)..[0e0d706](https://github.com/niri-wm/niri/commit/0e0d706c3bb7efec978ae4d16190a1c85755dbea) (68 commits) | 2026-11-30 |
 | [#297](https://github.com/Deliveos/nori/pull/297) | [0e0d706](https://github.com/niri-wm/niri/commit/0e0d706c3bb7efec978ae4d16190a1c85755dbea)..[531038d](https://github.com/niri-wm/niri/commit/531038d81871ab68c5d279156333ff52bee4df4b) (5 commits) | 2026-12-04 |
+| [#299](https://github.com/Deliveos/nori/pull/299) | [531038d](https://github.com/niri-wm/niri/commit/531038d81871ab68c5d279156333ff52bee4df4b)..[87b8944](https://github.com/niri-wm/niri/commit/87b894424e1e190517690de099542679a0eddb97) (13 commits) | 2026-12-13 |
 
 To see the upstream commits that nori doesn't have yet, run `git fetch https://github.com/niri-wm/niri main` and then `git log --oneline HEAD..FETCH_HEAD`.
 
