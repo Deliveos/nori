@@ -36,18 +36,18 @@ tracy-client = { version = "0.18.5", default-features = false }
 
 [workspace.dependencies.smithay]
 # version = "0.4.1"
-# Smithay 54cf9c1 plus the xdg_positioner overflow fixes for #90, the layer surface size fix for
+# Smithay 2bfaac3 plus the xdg_positioner overflow fixes for #90, the layer surface size fix for
 # #128, the virtual keyboard keymap fixes for #183, the start_drag client check for #153, and the set
 # of surfaces for #154, from the fork's long-lived `nori` branch. Switch back to Smithay/smithay once
 # the fixes are upstream (#105).
 git = "https://github.com/Deliveos/smithay.git"
-rev = "86c08684f3ba725298ced9d3accc567c99e6aeca"
+rev = "3dfb336c3331d27200d057103cc1e979c00591b2"
 default-features = false
 
 [workspace.dependencies.smithay-drm-extras]
 # version = "0.1.0"
 git = "https://github.com/Deliveos/smithay.git"
-rev = "86c08684f3ba725298ced9d3accc567c99e6aeca"
+rev = "3dfb336c3331d27200d057103cc1e979c00591b2"
 # path = "../smithay/smithay-drm-extras"
 
 [package]
