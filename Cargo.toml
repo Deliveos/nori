@@ -12,7 +12,7 @@ authors = ["Ivan Molodetskikh <yalterz@gmail.com>"]
 license = "GPL-3.0-or-later"
 edition = "2021"
 repository = "https://github.com/Deliveos/nori"
-rust-version = "1.88"
+rust-version = "1.92"
 
 [workspace.lints.clippy]
 new_without_default = "allow"
@@ -96,8 +96,8 @@ log = { version = "0.4", features = ["max_level_trace", "release_max_level_debug
 niri-config = { version = "26.4.0", path = "niri-config" }
 niri-ipc = { version = "26.4.0", path = "niri-ipc", features = ["clap"] }
 ordered-float = "5"
-pango = { version = "0.21.5", features = ["v1_44"] }
-pangocairo = "0.21.5"
+pango = { version = "0.22.9", features = ["v1_44"] }
+pangocairo = "0.22.9"
 pipewire = { version = "0.10", optional = true, features = ["v0_3_33"] }
 png = "0.18.1"
 portable-atomic = "1"

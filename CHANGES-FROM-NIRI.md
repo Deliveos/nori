@@ -640,6 +640,9 @@ niri does some bookkeeping on every iteration of its event loop, even when nothi
 - **PKGBUILD for the AUR.**
     The `niri` package in Arch's extra repository and `niri-git` in the AUR build upstream niri.
     nori keeps a PKGBUILD for `nori-git`, a package meant for the AUR (not published there yet), in `dist/arch/nori-git/`; it installs the same files as Arch's `niri` package under nori names, so the two don't conflict, and the `AUR package` workflow builds it in an Arch Linux container ([#271](https://github.com/Deliveos/nori/pull/271), [#274](https://github.com/Deliveos/nori/pull/274); fixes [#270](https://github.com/Deliveos/nori/issues/270), [#273](https://github.com/Deliveos/nori/issues/273)).
+- **Minimum Rust version.**
+    niri builds with Rust 1.88 or later (`rust-version` in `Cargo.toml`, and its msrv CI job).
+    nori needs Rust 1.92, for pango and pangocairo 0.22 and, in niri-visual-tests, gtk4 0.11 and libadwaita 0.9; the lock file also moves ordered-float, uuid and smol_str to releases that need Rust 1.89 or 1.90 ([#303](https://github.com/Deliveos/nori/pull/303)).
 - **libdisplay-info patch.**
     niri patches libdisplay-info with the PolyMeilex/libdisplay-info-rs fork at `a2890463` for libdisplay-info 0.4 support, a commit that no branch of that fork contains, so the Nix flake (which fetches Git dependencies with Nix's own `fetchGit`, by branch) fails to evaluate.
     nori takes the same code from [Smithay/libdisplay-info-rs](https://github.com/Smithay/libdisplay-info-rs) at `66b5d827` on its `main` branch; only an attribute for docs.rs builds differs ([#301](https://github.com/Deliveos/nori/pull/301)).
