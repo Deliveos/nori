@@ -36,18 +36,18 @@ tracy-client = { version = "0.18.5", default-features = false }
 
 [workspace.dependencies.smithay]
 # version = "0.4.1"
-# Smithay 2bfaac3 plus the xdg_positioner overflow fixes for #90, the layer surface size fix for
+# Smithay ac5991e plus the xdg_positioner overflow fixes for #90, the layer surface size fix for
 # #128, the virtual keyboard keymap fixes for #183, the start_drag client check for #153, and the set
 # of surfaces for #154, from the fork's long-lived `nori` branch. Switch back to Smithay/smithay once
 # the fixes are upstream (#105).
 git = "https://github.com/Deliveos/smithay.git"
-rev = "3dfb336c3331d27200d057103cc1e979c00591b2"
+rev = "95d17c1d110f835c16fa780b99093d8a66daa150"
 default-features = false
 
 [workspace.dependencies.smithay-drm-extras]
 # version = "0.1.0"
 git = "https://github.com/Deliveos/smithay.git"
-rev = "3dfb336c3331d27200d057103cc1e979c00591b2"
+rev = "95d17c1d110f835c16fa780b99093d8a66daa150"
 # path = "../smithay/smithay-drm-extras"
 
 [package]
@@ -87,7 +87,7 @@ drm-ffi = "0.9.1"
 fastrand = "2.5.0"
 futures-util = { version = "0.3", default-features = false, features = ["std", "io"] }
 git-version = "0.3.9"
-glam = "0.33"
+glam = "0.34"
 input = { version = "0.10.0", features = ["libinput_1_21"] }
 keyframe = { version = "1.1.1", default-features = false }
 libc = "0.2.189"
@@ -132,6 +132,11 @@ features = [
     "use_system_lib",
     "wayland_frontend",
 ]
+
+[patch.crates-io]
+# Support libdisplay-info v0.4.
+# FIXME: remove this once v0.4 support is upstreamed.
+libdisplay-info = { git = "https://github.com/PolyMeilex/libdisplay-info-rs", rev = "a2890463af474e4ec3f0037d54d53caba2b9f38b" }
 
 [dev-dependencies]
 approx = "0.5.1"
@@ -192,6 +197,8 @@ assets = [
     { source = "resources/nori-portals.conf", dest = "/usr/share/xdg-desktop-portal/", mode = "644" },
     { source = "resources/nori.service", dest = "/usr/lib/systemd/user/", mode = "644" },
     { source = "resources/nori-shutdown.target", dest = "/usr/lib/systemd/user/", mode = "644" },
+    { source = "resources/nori.png", dest = "/usr/share/icons/hicolor/256x256/apps/nori.png", mode = "644" },
+    { source = "resources/nori.svg", dest = "/usr/share/icons/hicolor/scalable/apps/nori.svg", mode = "644" },
 ]
 [package.metadata.generate-rpm.requires]
 alacritty = "*"
@@ -207,4 +214,6 @@ assets = [
     ["resources/nori-portals.conf", "/usr/share/xdg-desktop-portal/", "644"],
     ["resources/nori.service", "/usr/lib/systemd/user/", "644"],
     ["resources/nori-shutdown.target", "/usr/lib/systemd/user/", "644"],
+    ["resources/nori.png", "usr/share/icons/hicolor/256x256/apps/nori.png", "644"],
+    ["resources/nori.svg", "usr/share/icons/hicolor/scalable/apps/nori.svg", "644"],
 ]

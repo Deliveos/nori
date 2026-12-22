@@ -78,6 +78,10 @@ use wayland_client::protocol::wl_subsurface::WlSubsurface;
 use wayland_client::protocol::wl_surface::{self, WlSurface};
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum};
 
+use crate::protocols::raw::xx_hotkey::v1::client::xx_hotkey_manager_v1::{
+    self, XxHotkeyManagerV1,
+};
+use crate::protocols::raw::xx_hotkey::v1::client::xx_hotkey_v1::{self, XxHotkeyV1};
 use crate::utils::id::IdCounter;
 
 pub struct Client {
@@ -117,6 +121,10 @@ pub struct State {
     pub foreign_toplevel_list: Option<ExtForeignToplevelListV1>,
     pub output_manager: Option<ZwlrOutputManagerV1>,
     pub security_context_manager: Option<WpSecurityContextManagerV1>,
+    pub hotkey_manager: Option<XxHotkeyManagerV1>,
+
+    pub hotkey_events: Vec<HotkeyEvent>,
+    pub hotkey_events_looked_at: usize,
 
     pub windows: Vec<Window>,
     pub layers: Vec<LayerSurface>,
@@ -235,6 +243,15 @@ pub enum KeyboardEvent {
     },
 }
 
+#[derive(Debug)]
+pub enum HotkeyEvent {
+    Bound,
+    Denied(String),
+    Revoked(String),
+    Triggered,
+    Released,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Configure {
     pub size: (i32, i32),
@@ -305,6 +322,18 @@ pub struct ClientId(u64);
 impl ClientId {
     fn next() -> ClientId {
         ClientId(CLIENT_ID_COUNTER.next())
+    }
+}
+
+impl fmt::Display for HotkeyEvent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            HotkeyEvent::Bound => write!(f, "bound"),
+            HotkeyEvent::Denied(message) => write!(f, "denied: {message}"),
+            HotkeyEvent::Revoked(message) => write!(f, "revoked: {message}"),
+            HotkeyEvent::Triggered => write!(f, "triggered"),
+            HotkeyEvent::Released => write!(f, "released"),
+        }
     }
 }
 
@@ -403,6 +432,9 @@ impl Client {
             foreign_toplevel_list: None,
             output_manager: None,
             security_context_manager: None,
+            hotkey_manager: None,
+            hotkey_events: Vec::new(),
+            hotkey_events_looked_at: 0,
             windows: Vec::new(),
             layers: Vec::new(),
             foreign_toplevels: Vec::new(),
@@ -803,6 +835,36 @@ impl State {
         ksim.inhibit_shortcuts(surface, seat, &self.qh, ())
     }
 
+    pub fn bind_key_hotkey(
+        &self,
+        keysym: u32,
+        modifiers: xx_hotkey_manager_v1::Modifiers,
+    ) -> XxHotkeyV1 {
+        let manager = self.hotkey_manager.as_ref().unwrap();
+        let hotkey = manager.create_hotkey(&self.qh, ());
+        hotkey.set_key_trigger(keysym, modifiers);
+        hotkey.commit();
+        hotkey
+    }
+
+    pub fn bind_button_hotkey(
+        &self,
+        button: u32,
+        modifiers: xx_hotkey_manager_v1::Modifiers,
+    ) -> XxHotkeyV1 {
+        let manager = self.hotkey_manager.as_ref().unwrap();
+        let hotkey = manager.create_hotkey(&self.qh, ());
+        hotkey.set_button_trigger(button, modifiers);
+        hotkey.commit();
+        hotkey
+    }
+
+    pub fn recent_hotkey_events(&mut self) -> impl Iterator<Item = &HotkeyEvent> {
+        let start = self.hotkey_events_looked_at;
+        self.hotkey_events_looked_at = self.hotkey_events.len();
+        self.hotkey_events[start..].iter()
+    }
+
     pub fn virtual_pointer(&mut self) -> ZwlrVirtualPointerV1 {
         if let Some(pointer) = &self.virtual_pointer {
             return pointer.clone();
@@ -1083,6 +1145,9 @@ impl Dispatch<WlRegistry, ()> for State {
                 } else if interface == WpSecurityContextManagerV1::interface().name {
                     let version = min(version, WpSecurityContextManagerV1::interface().version);
                     state.security_context_manager = Some(registry.bind(name, version, qh, ()));
+                } else if interface == XxHotkeyManagerV1::interface().name {
+                    let version = min(version, XxHotkeyManagerV1::interface().version);
+                    state.hotkey_manager = Some(registry.bind(name, version, qh, ()));
                 }
 
                 let global = Global {
@@ -1869,4 +1934,37 @@ impl Dispatch<WlDataDevice, ()> for State {
     wayland_client::event_created_child!(State, WlDataDevice, [
         wl_data_device::EVT_DATA_OFFER_OPCODE => (WlDataOffer, ()),
     ]);
+}
+
+impl Dispatch<XxHotkeyManagerV1, ()> for State {
+    fn event(
+        _state: &mut Self,
+        _proxy: &XxHotkeyManagerV1,
+        _event: <XxHotkeyManagerV1 as wayland_client::Proxy>::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qhandle: &QueueHandle<Self>,
+    ) {
+        unreachable!()
+    }
+}
+
+impl Dispatch<XxHotkeyV1, ()> for State {
+    fn event(
+        state: &mut Self,
+        _proxy: &XxHotkeyV1,
+        event: <XxHotkeyV1 as wayland_client::Proxy>::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qhandle: &QueueHandle<Self>,
+    ) {
+        let event = match event {
+            xx_hotkey_v1::Event::Bound => HotkeyEvent::Bound,
+            xx_hotkey_v1::Event::Denied { message, .. } => HotkeyEvent::Denied(message),
+            xx_hotkey_v1::Event::Revoked { message } => HotkeyEvent::Revoked(message),
+            xx_hotkey_v1::Event::Triggered { .. } => HotkeyEvent::Triggered,
+            xx_hotkey_v1::Event::Released { .. } => HotkeyEvent::Released,
+        };
+        state.hotkey_events.push(event);
+    }
 }
