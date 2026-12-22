@@ -53,6 +53,7 @@ Pull requests that change how nori behaves compared with niri update this file i
 - Clients behind a security context, such as Flatpak apps, don't get DRM leases for VR headsets and other non-desktop displays ([details](#drm-lease-sandbox)).
 - PipeWire screencasts offer 4 buffers by default instead of 8 ([details](#pipewire-buffers)).
 - A window screencast doesn't shrink when a popup, subsurface or other surface outside the window geometry goes away, until the window geometry, or the size or scale of the window's output, changes ([details](#window-cast-popups)).
+- Config colors can use `color()` notation, and some colors written with `hsl()`, `hwb()`, `lab()`, `lch()`, `oklab()` or `oklch()` come out different, because nori uses a newer csscolorparser ([details](#newer-dependencies)).
 - Starting the session with `--session` on systemd stops an `xdg-desktop-portal.service` that is already running, so it restarts with nori's environment ([details](#portal-at-session-start)).
 
 ## Names
@@ -640,9 +641,18 @@ niri does some bookkeeping on every iteration of its event loop, even when nothi
 - **PKGBUILD for the AUR.**
     The `niri` package in Arch's extra repository and `niri-git` in the AUR build upstream niri.
     nori keeps a PKGBUILD for `nori-git`, a package meant for the AUR (not published there yet), in `dist/arch/nori-git/`; it installs the same files as Arch's `niri` package under nori names, so the two don't conflict, and the `AUR package` workflow builds it in an Arch Linux container ([#271](https://github.com/Deliveos/nori/pull/271), [#274](https://github.com/Deliveos/nori/pull/274); fixes [#270](https://github.com/Deliveos/nori/issues/270), [#273](https://github.com/Deliveos/nori/issues/273)).
+- **Minimum Rust version.**
+    niri builds with Rust 1.88 or later (`rust-version` in `Cargo.toml`, and its msrv CI job).
+    nori needs Rust 1.92, for pango and pangocairo 0.22 and, in niri-visual-tests, gtk4 0.11 and libadwaita 0.9; the lock file also moves ordered-float, uuid and smol_str to releases that need Rust 1.89 or 1.90 ([#303](https://github.com/Deliveos/nori/pull/303)).
 - **libdisplay-info patch.**
     niri patches libdisplay-info with the PolyMeilex/libdisplay-info-rs fork at `a2890463` for libdisplay-info 0.4 support, a commit that no branch of that fork contains, so the Nix flake (which fetches Git dependencies with Nix's own `fetchGit`, by branch) fails to evaluate.
     nori takes the same code from [Smithay/libdisplay-info-rs](https://github.com/Smithay/libdisplay-info-rs) at `66b5d827` on its `main` branch; only an attribute for docs.rs builds differs ([#301](https://github.com/Deliveos/nori/pull/301)).
+- <a id="newer-dependencies"></a>**Newer dependencies.**
+    nori's `Cargo.toml` and `Cargo.lock` ask for and lock newer releases of many dependencies than niri's, among them accesskit_unix 0.24 instead of 0.23 and csscolorparser 0.9 instead of 0.8 ([#301](https://github.com/Deliveos/nori/pull/301)).
+    csscolorparser parses the colors in the config, so the same color string can give a different color in nori:
+    - `color()`, such as `color(srgb 1 0 0)` or `color(display-p3 1 0 0)`, works in nori, while niri rejects it as an invalid color;
+    - in `hsl()` and `hwb()`, a number without `%` counts as a percentage, so `hsl(120 50 50)` is green in nori and white in niri, and `hsl(120 0.5 0.5)` is green in niri and almost black in nori;
+    - `lab()` and `lch()` give slightly different colors (for example, `lab(50 20 30)` comes out as about `#a16945` in nori and `#a46945` in niri), and in `lab()`, `lch()`, `oklab()` and `oklch()` a lightness above the maximum is clamped to the maximum before conversion (for example, `lch(150 30 120)` is white in niri and pale yellow-green in nori).
 - The renamed packaging files and Nix flake attributes are listed under [Names](#names).
 
 ## Tests and CI
