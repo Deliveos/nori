@@ -98,7 +98,7 @@ fn egl_screenshot_ui_opens_without_a_screenshot_of_the_default_output() {
         screenshots.remove(&default_output);
 
         let ui = &mut niri.screenshot_ui;
-        assert!(ui.open(renderer, screenshots, default_output, false, None));
+        assert!(ui.open(renderer, screenshots, default_output, false, false, None));
         // Both look up the selection's output among the screenshots.
         ui.capture(renderer).unwrap();
         ui.move_left();
