@@ -1807,7 +1807,7 @@ checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 [[package]]
 name = "libdisplay-info"
 version = "0.3.0"
-source = "git+https://github.com/PolyMeilex/libdisplay-info-rs?rev=a2890463af474e4ec3f0037d54d53caba2b9f38b#a2890463af474e4ec3f0037d54d53caba2b9f38b"
+source = "git+https://github.com/Smithay/libdisplay-info-rs?rev=66b5d827d53b37488981426dde51f512ed0d766e#66b5d827d53b37488981426dde51f512ed0d766e"
 dependencies = [
  "bitflags",
  "libc",
@@ -1819,7 +1819,7 @@ dependencies = [
 [[package]]
 name = "libdisplay-info-derive"
 version = "0.1.1"
-source = "git+https://github.com/PolyMeilex/libdisplay-info-rs?rev=a2890463af474e4ec3f0037d54d53caba2b9f38b#a2890463af474e4ec3f0037d54d53caba2b9f38b"
+source = "git+https://github.com/Smithay/libdisplay-info-rs?rev=66b5d827d53b37488981426dde51f512ed0d766e#66b5d827d53b37488981426dde51f512ed0d766e"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1829,7 +1829,7 @@ dependencies = [
 [[package]]
 name = "libdisplay-info-sys"
 version = "0.3.0"
-source = "git+https://github.com/PolyMeilex/libdisplay-info-rs?rev=a2890463af474e4ec3f0037d54d53caba2b9f38b#a2890463af474e4ec3f0037d54d53caba2b9f38b"
+source = "git+https://github.com/Smithay/libdisplay-info-rs?rev=66b5d827d53b37488981426dde51f512ed0d766e#66b5d827d53b37488981426dde51f512ed0d766e"
 dependencies = [
  "semver",
  "system-deps",
