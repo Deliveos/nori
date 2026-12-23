@@ -1,6 +1,6 @@
 use std::os::unix::net::UnixStream;
 
-use zbus::{fdo, interface, zvariant};
+use zbus::{fdo, interface};
 
 use super::Start;
 use crate::niri::NewClient;
@@ -14,7 +14,7 @@ impl ServiceChannel {
     async fn open_wayland_service_connection(
         &mut self,
         service_client_type: u32,
-    ) -> fdo::Result<zvariant::OwnedFd> {
+    ) -> fdo::Result<zbus::OwnedFd> {
         // ServiceClientTypes:
         //    PORTAL_BACKEND: 1
         //    FILECHOOSER_PORTAL_BACKEND: 2
@@ -40,7 +40,7 @@ impl ServiceChannel {
             return Err(fdo::Error::Failed("internal error".to_owned()));
         }
 
-        Ok(zvariant::OwnedFd::from(std::os::fd::OwnedFd::from(sock1)))
+        Ok(zbus::OwnedFd::from(std::os::fd::OwnedFd::from(sock1)))
     }
 }
 
@@ -51,11 +51,12 @@ impl ServiceChannel {
 }
 
 impl Start for ServiceChannel {
-    fn start(self, _monitor: bool) -> anyhow::Result<zbus::blocking::Connection> {
-        let conn = zbus::blocking::connection::Builder::session()?
-            .name("org.gnome.Mutter.ServiceChannel")?
-            .serve_at("/org/gnome/Mutter/ServiceChannel", self)?
-            .build()?;
+    async fn start(self, _monitor: bool) -> anyhow::Result<zbus::Connection> {
+        let conn = zbus::connection::Builder::session()
+            .name("org.gnome.Mutter.ServiceChannel")
+            .serve_at("/org/gnome/Mutter/ServiceChannel", self)
+            .build()
+            .await?;
         Ok(conn)
     }
 }

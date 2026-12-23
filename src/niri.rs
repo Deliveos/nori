@@ -516,7 +516,7 @@ pub struct Niri {
     #[cfg(feature = "dbus")]
     pub a11y: A11y,
     #[cfg(feature = "dbus")]
-    pub inhibit_power_key_fd: Option<zbus::zvariant::OwnedFd>,
+    pub inhibit_power_key_fd: Option<zbus::OwnedFd>,
     #[cfg(feature = "dbus")]
     pub gnome_shell: Option<crate::dbus::gnome_shell::Shell>,
 
@@ -8120,8 +8120,9 @@ impl Niri {
             return;
         };
 
-        fn call(session_id: &str, locked: bool) -> anyhow::Result<()> {
-            let conn = zbus::blocking::Connection::system()
+        async fn call(session_id: &str, locked: bool) -> anyhow::Result<()> {
+            let conn = zbus::Connection::system()
+                .await
                 .context("error connecting to the system bus")?;
 
             let message = conn
@@ -8132,10 +8133,11 @@ impl Niri {
                     "GetSession",
                     &(session_id),
                 )
+                .await
                 .context("failed to call GetSession")?;
 
             let message_body = message.body();
-            let session_path: zbus::zvariant::ObjectPath = message_body
+            let session_path: zbus::ObjectPath = message_body
                 .deserialize()
                 .context("failed to deserialize GetSession reply")?;
 
@@ -8146,6 +8148,7 @@ impl Niri {
                 "SetLockedHint",
                 &(locked),
             )
+            .await
             .context("failed to call SetLockedHint")?;
 
             Ok(())
@@ -8167,7 +8170,7 @@ impl Niri {
             .spawn(move || {
                 let _span = tracy_client::span!("LockedHint");
 
-                if let Err(err) = call(session_id, locked) {
+                if let Err(err) = crate::dbus::block_on(call(session_id, locked)) {
                     warn!("failed to set logind LockedHint: {err:?}");
                 }
             });
@@ -8348,33 +8351,25 @@ impl Niri {
             return;
         };
 
-        let res = thread::Builder::new()
-            .name("DisplayConfig MonitorsChanged Emitter".to_owned())
-            .spawn(move || {
-                use crate::dbus::mutter_display_config::DisplayConfig;
-                let _span = tracy_client::span!("MonitorsChanged");
-                let iface = match conn_display_config
-                    .object_server()
-                    .interface::<_, DisplayConfig>("/org/gnome/Mutter/DisplayConfig")
-                {
-                    Ok(iface) => iface,
-                    Err(err) => {
-                        warn!("error getting DisplayConfig interface: {err:?}");
-                        return;
-                    }
-                };
+        // Emit MonitorsChanged on the D-Bus runtime, so that the main thread doesn't wait for it.
+        crate::dbus::spawn(async move {
+            use crate::dbus::mutter_display_config::DisplayConfig;
+            let iface = match conn_display_config
+                .object_server()
+                .interface::<_, DisplayConfig>("/org/gnome/Mutter/DisplayConfig")
+                .await
+            {
+                Ok(iface) => iface,
+                Err(err) => {
+                    warn!("error getting DisplayConfig interface: {err:?}");
+                    return;
+                }
+            };
 
-                async_io::block_on(async move {
-                    if let Err(err) = DisplayConfig::monitors_changed(iface.signal_emitter()).await
-                    {
-                        warn!("error emitting MonitorsChanged: {err:?}");
-                    }
-                });
-            });
-
-        if let Err(err) = res {
-            warn!("error spawning a thread to send MonitorsChanged: {err:?}");
-        }
+            if let Err(err) = DisplayConfig::monitors_changed(iface.signal_emitter()).await {
+                warn!("error emitting MonitorsChanged: {err:?}");
+            }
+        });
     }
 
     pub fn handle_focus_follows_mouse(
@@ -8790,18 +8785,20 @@ fn check_xkb_names(xkb: &XkbConfig) -> anyhow::Result<()> {
 ///
 /// This makes a blocking D-Bus call.
 #[cfg(feature = "dbus")]
-fn take_power_key_inhibitor() -> anyhow::Result<zbus::zvariant::OwnedFd> {
-    let conn = zbus::blocking::Connection::system()?;
+fn take_power_key_inhibitor() -> anyhow::Result<zbus::OwnedFd> {
+    let message = crate::dbus::block_on(async {
+        let conn = zbus::Connection::system().await?;
+        conn.call_method(
+            Some("org.freedesktop.login1"),
+            "/org/freedesktop/login1",
+            Some("org.freedesktop.login1.Manager"),
+            "Inhibit",
+            &("handle-power-key", "nori", "Power key handling", "block"),
+        )
+        .await
+    })?;
 
-    let message = conn.call_method(
-        Some("org.freedesktop.login1"),
-        "/org/freedesktop/login1",
-        Some("org.freedesktop.login1.Manager"),
-        "Inhibit",
-        &("handle-power-key", "nori", "Power key handling", "block"),
-    )?;
-
-    let fd: zbus::zvariant::OwnedFd = message.body().deserialize()?;
+    let fd: zbus::OwnedFd = message.body().deserialize()?;
 
     // Don't leak the fd to child processes.
     if let Err(err) = spawning::set_cloexec(&fd) {

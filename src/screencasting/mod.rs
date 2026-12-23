@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
+use std::mem;
 use std::time::Duration;
-use std::{mem, thread};
 
 use anyhow::Context as _;
 use calloop::LoopHandle;
@@ -747,26 +747,21 @@ impl Niri {
         };
 
         // Session::stop() waits for the object server's locks, which running D-Bus calls can hold,
-        // and talks to the bus, so don't block the main thread on it.
-        let res = thread::Builder::new()
-            .name("ScreenCast Session Stop".to_owned())
-            .spawn(move || {
-                let _span = tracy_client::span!("invoking Session::stop");
-
-                let server = conn.object_server();
-                let path = format!("/org/gnome/Mutter/ScreenCast/Session/u{}", session_id.get());
-                if let Ok(iface) = server.interface::<_, mutter_screen_cast::Session>(path) {
-                    async_io::block_on(async move {
-                        iface
-                            .get()
-                            .stop(server.inner(), iface.signal_emitter().clone())
-                            .await
-                    });
-                }
-            });
-        if let Err(err) = res {
-            warn!("error spawning a thread to stop the screencast session: {err:?}");
-        }
+        // and talks to the bus, so don't block the main thread on it: run it on the D-Bus runtime.
+        crate::dbus::spawn(async move {
+            let server = conn.object_server();
+            let path = format!("/org/gnome/Mutter/ScreenCast/Session/u{}", session_id.get());
+            if let Ok(iface) = server
+                .interface::<_, mutter_screen_cast::Session>(path)
+                .await
+            {
+                iface
+                    .get()
+                    .await
+                    .stop(server, iface.signal_emitter().clone())
+                    .await;
+            }
+        });
     }
 
     pub fn stop_casts_for_target(&mut self, target: CastTarget) {

@@ -9,13 +9,11 @@ use niri_config::{Action, Bind, BoundAction, Key, Trigger};
 use serde::Deserialize;
 use smithay::backend::input::InputTime;
 use smithay::wayland::xdg_activation::XdgActivationState;
-use zbus::blocking::object_server::InterfaceRef;
 use zbus::fdo::{self};
-use zbus::interface;
 use zbus::message::Header;
 use zbus::names::{BusName, OwnedUniqueName, UniqueName};
-use zbus::object_server::SignalEmitter;
-use zbus::zvariant::{NoneValue as _, SerializeDict, Type, Value};
+use zbus::object_server::{InterfaceRef, SignalEmitter};
+use zbus::{interface, NoneValue as _, SerializeDict, Type, Variant};
 
 use super::Start;
 use crate::dbus::request_name;
@@ -209,18 +207,18 @@ pub struct AcceleratorGrab {
     _grab_flags: u32,
 }
 
-#[derive(Debug, Clone, SerializeDict, Type, Value)]
-#[zvariant(signature = "dict")]
+#[derive(Debug, Clone, SerializeDict, Type, Variant)]
+#[zbus(signature = "dict")]
 pub struct ActivationParameters {
     // GNOME portal/shell use u32 -- despite GlobalShortcuts interface using `t` (u64)
     timestamp: u32,
     /// Specifies which "mode" the action was triggered in.
     ///
     /// This is the same enum used by [`AcceleratorGrab::_mode_flags`].
-    #[zvariant(rename = "action-mode")]
+    #[zbus(rename = "action-mode")]
     action_mode: u32,
 
-    #[zvariant(rename = "activation-token")]
+    #[zbus(rename = "activation-token")]
     activation_token: String,
 }
 
@@ -366,6 +364,18 @@ impl Shell {
         }
     }
 
+    /// Returns the client that owns `action`.
+    ///
+    /// The lock on the client data is released before the signal is emitted: the interface
+    /// methods take it on the thread that runs the D-Bus connections, and a send that waits for the
+    /// socket needs that thread.
+    fn action_owner(&self, action: ActionId) -> Option<OwnedUniqueName> {
+        let data = self.data.lock().unwrap();
+        data.clients
+            .iter()
+            .find_map(|(name, actions)| actions.contains(&action).then(|| name.clone()))
+    }
+
     /// Activates the given `action`, with the given `time` being the time the action was pressed.
     pub fn activate_action(
         &self,
@@ -375,13 +385,7 @@ impl Shell {
     ) {
         let _span = tracy_client::span!("Shell::activate_action");
 
-        let data = self.data.lock().unwrap();
-
-        let Some(dst) = data
-            .clients
-            .iter()
-            .find_map(|(name, actions)| actions.contains(&action).then_some(name))
-        else {
+        let Some(dst) = self.action_owner(action) else {
             warn!("tried to activate an action {action} that no client currently owns");
             return;
         };
@@ -395,7 +399,7 @@ impl Shell {
 
         let (activation_token, _) = activation_state.create_external_token(None);
 
-        async_io::block_on(async {
+        super::block_on(async {
             if let Err(err) = Self::accelerator_activated(
                 &ctxt,
                 action,
@@ -421,13 +425,7 @@ impl Shell {
     ) {
         let _span = tracy_client::span!("Shell::deactivate_action");
 
-        let data = self.data.lock().unwrap();
-
-        let Some(dst) = data
-            .clients
-            .iter()
-            .find_map(|(name, actions)| actions.contains(&action).then_some(name))
-        else {
+        let Some(dst) = self.action_owner(action) else {
             warn!("tried to deactivate an action {action} that no client currently owns");
             return;
         };
@@ -441,7 +439,7 @@ impl Shell {
 
         let (activation_token, _) = activation_state.create_external_token(None);
 
-        async_io::block_on(async {
+        super::block_on(async {
             if let Err(err) = Self::accelerator_deactivated(
                 &ctxt,
                 action,
@@ -511,22 +509,22 @@ async fn monitor_disappeared_clients(conn: &zbus::Connection, shell: Shell) -> a
 }
 
 impl Start for Shell {
-    fn start(self, monitor: bool) -> anyhow::Result<zbus::blocking::Connection> {
+    async fn start(self, monitor: bool) -> anyhow::Result<zbus::Connection> {
         let shell = self.clone();
 
         let iface_arc = self.iface.clone();
 
-        let conn = zbus::blocking::Connection::session()?;
+        let conn = zbus::Connection::session().await?;
 
-        conn.object_server().at("/org/gnome/Shell", self)?;
-        request_name(&conn, "org.gnome.Shell", monitor)?;
+        conn.object_server().at("/org/gnome/Shell", self).await?;
+        request_name(&conn, "org.gnome.Shell", monitor).await?;
 
         // Cache the iface so we can use it later when emitting signals.
-        let iface = conn.object_server().interface("/org/gnome/Shell")?;
+        let iface = conn.object_server().interface("/org/gnome/Shell").await?;
         let _ = iface_arc.set(iface);
 
         // Slightly racy with request_name() above but oh well.
-        let async_conn = conn.inner().clone();
+        let async_conn = conn.clone();
         let future = async move {
             if let Err(err) = monitor_disappeared_clients(&async_conn, shell).await {
                 warn!("error monitoring org.gnome.Shell clients: {err:?}");
@@ -535,11 +533,8 @@ impl Start for Shell {
                 // so let's not disable anything.
             }
         };
-        let task = conn
-            .inner()
-            .executor()
-            .spawn(future, "monitor disappearing org.gnome.Shell clients");
-        task.detach();
+        // Monitor disappearing org.gnome.Shell clients.
+        super::spawn(future);
 
         Ok(conn)
     }

@@ -7,14 +7,14 @@ pub enum Login1ToNiri {
     PrepareForSleep(bool),
 }
 
-pub fn start(
+pub async fn start(
     to_niri: calloop::channel::Sender<Login1ToNiri>,
-) -> anyhow::Result<zbus::blocking::Connection> {
-    let conn = zbus::blocking::Connection::system()?;
+) -> anyhow::Result<zbus::Connection> {
+    let conn = zbus::Connection::system().await?;
 
     let to_niri_sleep = to_niri.clone();
 
-    let async_conn = conn.inner().clone();
+    let async_conn = conn.clone();
     let future = async move {
         let proxy = fdo::PropertiesProxy::new(
             &async_conn,
@@ -98,13 +98,10 @@ pub fn start(
         }
     };
 
-    let task = conn
-        .inner()
-        .executor()
-        .spawn(future, "monitor login1 property changes");
-    task.detach();
+    // Monitor login1 property changes.
+    super::spawn(future);
 
-    let async_conn = conn.inner().clone();
+    let async_conn = conn.clone();
     let sleep_future = async move {
         let proxy = zbus::Proxy::new(
             &async_conn,
@@ -145,10 +142,8 @@ pub fn start(
         }
     };
 
-    conn.inner()
-        .executor()
-        .spawn(sleep_future, "monitor login1 sleep")
-        .detach();
+    // Monitor login1 sleep.
+    super::spawn(sleep_future);
 
     Ok(conn)
 }

@@ -1,10 +1,21 @@
+//! nori's D-Bus services and watchers.
+//!
+//! nori's long-lived D-Bus connections are built outside any zbus or zruntime `block_on`, so they
+//! run on zruntime's runtime that the whole process shares, which a helper thread of zruntime
+//! drives. The interface methods and the tasks from [`spawn`] run on that thread, never on the
+//! main thread. The main thread waits for D-Bus work with [`block_on`], which only polls the
+//! future it is given. Don't call `zbus::block_on` on the main thread: a connection built inside it
+//! would run on the main thread's own runtime, and every later call would run that connection's
+//! work, interface methods included, on the main thread.
+
+use std::future::Future;
+
 use anyhow::Context as _;
 use futures_util::StreamExt as _;
-use zbus::blocking::Connection;
 use zbus::fdo::{self, RequestNameFlags, RequestNameReply};
 use zbus::names::{UniqueName, WellKnownName};
 use zbus::object_server::Interface;
-use zbus::zvariant::NoneValue as _;
+use zbus::{Connection, NoneValue as _};
 
 use crate::niri::State;
 
@@ -29,7 +40,20 @@ use self::mutter_display_config::DisplayConfig;
 use self::mutter_service_channel::ServiceChannel;
 
 trait Start: Interface {
-    fn start(self, monitor: bool) -> anyhow::Result<zbus::blocking::Connection>;
+    async fn start(self, monitor: bool) -> anyhow::Result<Connection>;
+}
+
+/// Runs `future` to completion on the calling thread, without running a zruntime runtime there.
+///
+/// The D-Bus connections that `future` uses keep running on the runtime they were built on. See
+/// the module documentation for why this isn't `zbus::block_on`.
+pub fn block_on<F: Future>(future: F) -> F::Output {
+    async_io::block_on(future)
+}
+
+/// Spawns `future` on the runtime that runs nori's D-Bus connections, and lets it run on its own.
+pub fn spawn(future: impl Future<Output = ()> + Send + 'static) {
+    zruntime::spawn(future).detach();
 }
 
 #[derive(Default)]
@@ -145,7 +169,7 @@ impl DBusServers {
                 })
                 .unwrap();
             let a11y_manager = freedesktop_a11y::Manager::new(to_niri, from_niri);
-            match a11y_manager.start(is_session_instance) {
+            match block_on(a11y_manager.start(is_session_instance)) {
                 Ok(conn) => {
                     dbus.conn_a11y_manager = Some(conn);
                     niri.a11y_manager = Some(a11y_manager);
@@ -163,7 +187,7 @@ impl DBusServers {
                 calloop::channel::Event::Closed => (),
             })
             .unwrap();
-        match freedesktop_login1::start(to_niri) {
+        match block_on(freedesktop_login1::start(to_niri)) {
             Ok(conn) => {
                 dbus.conn_login1 = Some(conn);
             }
@@ -179,7 +203,7 @@ impl DBusServers {
                 calloop::channel::Event::Closed => (),
             })
             .unwrap();
-        match freedesktop_locale1::start(to_niri) {
+        match block_on(freedesktop_locale1::start(to_niri)) {
             Ok(conn) => {
                 dbus.conn_locale1 = Some(conn);
             }
@@ -192,42 +216,35 @@ impl DBusServers {
     }
 }
 
-fn request_name(conn: &Connection, name: &'static str, monitor: bool) -> zbus::Result<()> {
+async fn request_name(conn: &Connection, name: &'static str, monitor: bool) -> zbus::Result<()> {
     if monitor {
-        if let Err(err) = start_name_monitor(conn, name) {
+        if let Err(err) = start_name_monitor(conn, name).await {
             warn!("error monitoring D-Bus name {name}: {err:?}");
         }
     }
 
-    let flags = RequestNameFlags::AllowReplacement
-        | RequestNameFlags::ReplaceExisting
-        | RequestNameFlags::DoNotQueue;
+    let flags = RequestNameFlags::ALLOW_REPLACEMENT
+        | RequestNameFlags::REPLACE_EXISTING
+        | RequestNameFlags::DO_NOT_QUEUE;
 
-    conn.request_name_with_flags(name, flags)?;
+    conn.request_name_with_flags(name, flags).await?;
     Ok(())
 }
 
-fn start_name_monitor(conn: &Connection, name: &'static str) -> anyhow::Result<()> {
-    let conn = conn.inner().clone();
-    let monitor = async_io::block_on(async {
-        let proxy = fdo::DBusProxy::new(&conn)
-            .await
-            .context("error creating a DBusProxy")?;
-        let stream = proxy
-            .receive_name_owner_changed_with_args(&[(0, name), (2, UniqueName::null_value())])
-            .await
-            .context("error creating a NameOwnerChanged stream")?;
+async fn start_name_monitor(conn: &Connection, name: &'static str) -> anyhow::Result<()> {
+    let proxy = fdo::DBusProxy::new(conn)
+        .await
+        .context("error creating a DBusProxy")?;
+    let stream = proxy
+        .receive_name_owner_changed_with_args(&[(0, name), (2, UniqueName::null_value())])
+        .await
+        .context("error creating a NameOwnerChanged stream")?;
 
-        let monitor = async move {
-            if let Err(err) = monitor_name(proxy, stream, name).await {
-                warn!("error monitoring D-Bus name {name}: {err:?}");
-            }
-        };
-        anyhow::Ok(monitor)
-    })?;
-
-    let task = conn.executor().spawn(monitor, "monitor D-Bus name");
-    task.detach();
+    spawn(async move {
+        if let Err(err) = monitor_name(proxy, stream, name).await {
+            warn!("error monitoring D-Bus name {name}: {err:?}");
+        }
+    });
 
     Ok(())
 }
@@ -238,7 +255,7 @@ async fn monitor_name(
     name: &'static str,
 ) -> anyhow::Result<()> {
     let name = WellKnownName::try_from(name).unwrap();
-    let flags = RequestNameFlags::AllowReplacement | RequestNameFlags::DoNotQueue;
+    let flags = RequestNameFlags::ALLOW_REPLACEMENT | RequestNameFlags::DO_NOT_QUEUE;
 
     while let Some(signal) = stream.next().await {
         let args = signal
@@ -267,7 +284,7 @@ async fn monitor_name(
 }
 
 fn try_start<I: Start>(iface: I, monitor: bool) -> Option<Connection> {
-    match iface.start(monitor) {
+    match block_on(iface.start(monitor)) {
         Ok(conn) => Some(conn),
         Err(err) => {
             warn!("error starting {}: {err:?}", I::name());

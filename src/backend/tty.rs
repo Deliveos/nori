@@ -3195,18 +3195,23 @@ fn suspend_on_thread(
 
 #[cfg(feature = "dbus")]
 fn suspend() -> anyhow::Result<()> {
-    let conn = zbus::blocking::Connection::system().context("error connecting to system bus")?;
+    crate::dbus::block_on(async {
+        let conn = zbus::Connection::system()
+            .await
+            .context("error connecting to system bus")?;
 
-    conn.call_method(
-        Some("org.freedesktop.login1"),
-        "/org/freedesktop/login1",
-        Some("org.freedesktop.login1.Manager"),
-        "Suspend",
-        &(true),
-    )
-    .context("error suspending")?;
+        conn.call_method(
+            Some("org.freedesktop.login1"),
+            "/org/freedesktop/login1",
+            Some("org.freedesktop.login1.Manager"),
+            "Suspend",
+            &(true),
+        )
+        .await
+        .context("error suspending")?;
 
-    Ok(())
+        Ok(())
+    })
 }
 
 pub fn calculate_drm_mode_from_modeline(modeline: &Modeline) -> anyhow::Result<DrmMode> {

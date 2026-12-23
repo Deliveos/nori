@@ -10,12 +10,10 @@ use anyhow::Context;
 use futures_util::StreamExt;
 use smithay::backend::input::{KeyState, Keycode};
 use smithay::input::keyboard::{xkb, Keysym};
-use zbus::blocking::object_server::InterfaceRef;
 use zbus::message::Header;
 use zbus::names::{BusName, OwnedUniqueName, UniqueName};
-use zbus::object_server::SignalEmitter;
-use zbus::zvariant::{NoneValue, OwnedObjectPath, SerializeDict, Type, Value};
-use zbus::{fdo, interface, DBusError};
+use zbus::object_server::{InterfaceRef, SignalEmitter};
+use zbus::{fdo, interface, DBusError, NoneValue, OwnedObjectPath, SerializeDict, Type, Variant};
 
 use super::request_name;
 use crate::niri::{PointContents, State};
@@ -74,8 +72,8 @@ struct PointerData {
     clients: HashSet<OwnedUniqueName>,
 }
 
-#[derive(Debug, Default, SerializeDict, Type, Value)]
-#[zvariant(signature = "dict")]
+#[derive(Debug, Default, SerializeDict, Type, Variant)]
+#[zbus(signature = "dict")]
 pub struct PointerAppData {
     // For the future: other impls send either pid or the two other properties, not both.
     pid: Option<i32>,
@@ -293,19 +291,31 @@ impl KeyboardMonitor {
     ) -> KbMonBlock {
         let _span = tracy_client::span!("KeyboardMonitor::process_key");
 
-        let mut ctxt = self.iface.get().unwrap().signal_emitter().clone();
-
         let mut data = self.data.lock().unwrap();
 
+        // Find the clients to emit the key event to. It is emitted once the lock is released: the
+        // interface methods take the lock on the thread that runs the D-Bus connections, and a send
+        // that has to wait for the socket needs that thread.
+        let watchers: Vec<OwnedUniqueName> = data
+            .clients
+            .iter()
+            .filter(|(_, client)| client.should_watch_keypress(&data.suppressed_keys, mods, keysym))
+            .map(|(name, _)| name.clone())
+            .collect();
+
+        let block = data.process_key(repeat_delay, time, released, mods, keysym);
+        drop(data);
+
         // Emit key events as necessary.
-        for (name, client) in &data.clients {
-            if client.should_watch_keypress(&data.suppressed_keys, mods, keysym) {
+        if !watchers.is_empty() {
+            let mut ctxt = self.iface.get().unwrap().signal_emitter().clone();
+            for name in &watchers {
                 let _span = tracy_client::span!("emitting key event");
 
                 // Emit to that client only.
                 ctxt = ctxt.set_destination(BusName::Unique(name.as_ref()));
                 let ctxt = &ctxt;
-                async_io::block_on(async move {
+                super::block_on(async move {
                     if let Err(err) = KeyboardMonitor::key_event(
                         ctxt,
                         released,
@@ -322,17 +332,31 @@ impl KeyboardMonitor {
             }
         }
 
+        block
+    }
+}
+
+impl KeyboardData {
+    /// Updates the grab state for a key press or release and returns whether to block it.
+    fn process_key(
+        &mut self,
+        repeat_delay: Duration,
+        time: Duration,
+        released: bool,
+        mods: u32,
+        keysym: Keysym,
+    ) -> KbMonBlock {
         // Check for double-pressed grabbed modifier that should not be captured.
-        if data.grabbed_mods.contains(&keysym) {
+        if self.grabbed_mods.contains(&keysym) {
             if released {
                 // If missing from suppressed keys, then this is a release corresponding to the
                 // second press that got handled normally.
-                if !data.suppressed_keys.contains(&keysym) {
+                if !self.suppressed_keys.contains(&keysym) {
                     trace!("handling release for second press of grabbed modifier: {keysym:?}");
                     return KbMonBlock::Pass;
                 }
             } else {
-                let last_press_entry = data
+                let last_press_entry = self
                     .grabbed_mod_last_press_time
                     .entry(keysym)
                     .or_insert(Duration::ZERO);
@@ -351,38 +375,36 @@ impl KeyboardMonitor {
 
         if released {
             // This is a release for a key that was grabbed.
-            if data.suppressed_keys.remove(&keysym) {
+            if self.suppressed_keys.remove(&keysym) {
                 trace!("blocking release for previously suppressed key: {keysym:?}");
                 block = true;
             }
-        } else if data.suppressed_keys.contains(&keysym) {
+        } else if self.suppressed_keys.contains(&keysym) {
             // Second press for an already-pressed key, e.g. from two keyboards.
             trace!("blocking press for already-pressed key: {keysym:?}");
             block = true;
         } else {
             // Check if it's grabbed by any client.
-            if data
+            if self
                 .clients
                 .values()
-                .any(|client| client.should_grab_keypress(&data.suppressed_keys, mods, keysym))
+                .any(|client| client.should_grab_keypress(&self.suppressed_keys, mods, keysym))
             {
                 trace!("blocking press for grabbed key: {keysym:?}");
-                data.suppressed_keys.insert(keysym);
+                self.suppressed_keys.insert(keysym);
                 block = true;
             }
         }
 
         if !block {
             KbMonBlock::Pass
-        } else if data.grabbed_mods.contains(&keysym) {
+        } else if self.grabbed_mods.contains(&keysym) {
             KbMonBlock::ModifierFirstPress
         } else {
             KbMonBlock::Block
         }
     }
-}
 
-impl KeyboardData {
     fn rebuild_grabbed_mods(&mut self) {
         self.grabbed_mods.clear();
         for client in self.clients.values() {
@@ -513,23 +535,31 @@ impl PointerLocator {
 
 impl PointerLocator {
     fn notify_pointer_position_changed(&self) {
-        let mut ctxt = self.iface.get().unwrap().signal_emitter().clone();
+        // They will need to QueryPointer again to subscribe for the next signal.
+        //
+        // Take the clients out before emitting: the interface methods take the lock on the thread
+        // that runs the D-Bus connections, and a send that has to wait for the socket needs that
+        // thread.
+        let clients = {
+            let mut data = self.data.lock().unwrap();
+            if data.clients.is_empty() {
+                return;
+            }
+            std::mem::take(&mut data.clients)
+        };
 
-        let mut data = self.data.lock().unwrap();
-        for name in &data.clients {
+        let mut ctxt = self.iface.get().unwrap().signal_emitter().clone();
+        for name in &clients {
             let _span = tracy_client::span!("emitting pointer_position_changed");
 
             ctxt = ctxt.set_destination(BusName::Unique(name.as_ref()));
             let ctxt = &ctxt;
-            async_io::block_on(async move {
+            super::block_on(async move {
                 if let Err(err) = PointerLocator::pointer_position_changed(ctxt).await {
                     warn!("error emitting pointer_position_changed: {err:?}");
                 }
             });
         }
-
-        // They will need to QueryPointer again to subscribe for the next signal.
-        data.clients.clear();
     }
 }
 
@@ -598,32 +628,38 @@ impl Manager {
         }
     }
 
-    pub fn start(&self, monitor: bool) -> anyhow::Result<zbus::blocking::Connection> {
-        let conn = zbus::blocking::Connection::session()?;
-        conn.object_server().at(
-            "/org/freedesktop/a11y/Manager",
-            self.keyboard_monitor.clone(),
-        )?;
-        conn.object_server().at(
-            "/org/freedesktop/a11y/Manager",
-            self.pointer_locator.clone(),
-        )?;
-        request_name(&conn, "org.freedesktop.a11y.Manager", monitor)?;
+    pub async fn start(&self, monitor: bool) -> anyhow::Result<zbus::Connection> {
+        let conn = zbus::Connection::session().await?;
+        conn.object_server()
+            .at(
+                "/org/freedesktop/a11y/Manager",
+                self.keyboard_monitor.clone(),
+            )
+            .await?;
+        conn.object_server()
+            .at(
+                "/org/freedesktop/a11y/Manager",
+                self.pointer_locator.clone(),
+            )
+            .await?;
+        request_name(&conn, "org.freedesktop.a11y.Manager", monitor).await?;
 
         let iface = conn
             .object_server()
-            .interface("/org/freedesktop/a11y/Manager")?;
+            .interface("/org/freedesktop/a11y/Manager")
+            .await?;
         let _ = self.keyboard_monitor.iface.set(iface);
 
         let iface = conn
             .object_server()
-            .interface("/org/freedesktop/a11y/Manager")?;
+            .interface("/org/freedesktop/a11y/Manager")
+            .await?;
         let _ = self.pointer_locator.iface.set(iface);
 
         let kb_data = self.keyboard_monitor.data.clone();
         let pointer_data = self.pointer_locator.data.clone();
 
-        let async_conn = conn.inner().clone();
+        let async_conn = conn.clone();
         let future = async move {
             if let Err(err) =
                 monitor_disappeared_clients(&async_conn, kb_data.clone(), pointer_data.clone())
@@ -647,11 +683,8 @@ impl Manager {
                 }
             }
         };
-        let task = conn
-            .inner()
-            .executor()
-            .spawn(future, "monitor disappearing keyboard clients");
-        task.detach();
+        // Monitor disappearing keyboard clients.
+        super::spawn(future);
 
         Ok(conn)
     }
@@ -757,9 +790,10 @@ mod tests {
     use std::io::{BufRead, BufReader};
     use std::process::{Command, Stdio};
 
-    use zbus::blocking::connection::Builder;
+    use zbus::connection::Builder;
 
     use super::*;
+    use crate::dbus::block_on;
 
     #[test]
     fn keyboard_monitor_only_allows_screen_reader() {
@@ -789,30 +823,28 @@ mod tests {
             .unwrap();
         let addr = addr.trim();
 
-        let server = Builder::address(addr)
-            .unwrap()
-            .serve_at("/org/freedesktop/a11y/Manager", KeyboardMonitor::default())
-            .unwrap()
-            .build()
-            .unwrap();
+        let server = block_on(
+            Builder::address(addr)
+                .serve_at("/org/freedesktop/a11y/Manager", KeyboardMonitor::default())
+                .build(),
+        )
+        .unwrap();
         let server_name = server.unique_name().unwrap().to_owned();
 
-        let watch = |conn: &zbus::blocking::Connection| {
-            conn.call_method(
+        let watch = |conn: &zbus::Connection| {
+            block_on(conn.call_method(
                 Some(server_name.as_str()),
                 "/org/freedesktop/a11y/Manager",
                 Some("org.freedesktop.a11y.KeyboardMonitor"),
                 "WatchKeyboard",
                 &(),
-            )
+            ))
         };
 
-        let client = Builder::address(addr).unwrap().build().unwrap();
+        let client = block_on(Builder::address(addr).build()).unwrap();
         assert!(watch(&client).is_err(), "any caller could watch keys");
 
-        client
-            .request_name("org.gnome.Orca.KeyboardMonitor")
-            .unwrap();
+        block_on(client.request_name("org.gnome.Orca.KeyboardMonitor")).unwrap();
         assert!(watch(&client).is_ok(), "the screen reader was refused");
     }
 }

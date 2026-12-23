@@ -1,8 +1,7 @@
 use std::collections::HashMap;
 
 use zbus::object_server::SignalEmitter;
-use zbus::zvariant::{SerializeDict, Type, Value};
-use zbus::{fdo, interface};
+use zbus::{fdo, interface, SerializeDict, Type, Variant};
 
 use super::{request_name, Start};
 
@@ -19,8 +18,8 @@ pub enum NiriToIntrospect {
     Windows(HashMap<u64, WindowProperties>),
 }
 
-#[derive(Debug, SerializeDict, Type, Value)]
-#[zvariant(signature = "dict")]
+#[derive(Debug, SerializeDict, Type, Variant)]
+#[zbus(signature = "dict")]
 pub struct WindowProperties {
     /// Window title.
     pub title: String,
@@ -29,7 +28,7 @@ pub struct WindowProperties {
     /// This is actually the name of the .desktop file, and Shell does internal tracking to match
     /// Wayland app IDs to desktop files. We don't do that yet, which is the reason why
     /// xdg-desktop-portal-gnome's window list is missing icons.
-    #[zvariant(rename = "app-id")]
+    #[zbus(rename = "app-id")]
     pub app_id: String,
 }
 
@@ -66,11 +65,12 @@ impl Introspect {
 }
 
 impl Start for Introspect {
-    fn start(self, monitor: bool) -> anyhow::Result<zbus::blocking::Connection> {
-        let conn = zbus::blocking::Connection::session()?;
+    async fn start(self, monitor: bool) -> anyhow::Result<zbus::Connection> {
+        let conn = zbus::Connection::session().await?;
         conn.object_server()
-            .at("/org/gnome/Shell/Introspect", self)?;
-        request_name(&conn, "org.gnome.Shell.Introspect", monitor)?;
+            .at("/org/gnome/Shell/Introspect", self)
+            .await?;
+        request_name(&conn, "org.gnome.Shell.Introspect", monitor).await?;
 
         Ok(conn)
     }

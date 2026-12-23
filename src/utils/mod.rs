@@ -680,24 +680,18 @@ pub fn show_screenshot_notification(image_path: Option<&Path>) -> anyhow::Result
     use std::collections::HashMap;
 
     use pango::glib;
-    use zbus::zvariant;
-
-    // The screenshot thread runs this, and holds one of the screenshot slots until it returns, so
-    // don't wait forever for a notification daemon that doesn't reply.
-    let conn = zbus::blocking::connection::Builder::session()?
-        .method_timeout(Duration::from_secs(5))
-        .build()?;
+    use zbus::Variant;
 
     // Try to add the screenshot as an image if possible.
     let mut hints = HashMap::from([
-        ("transient", zvariant::Value::Bool(true)),
-        ("urgency", zvariant::Value::U8(1)),
+        ("transient", Variant::Bool(true)),
+        ("urgency", Variant::U8(1)),
     ]);
     if let Some(path) = image_path {
         match path.canonicalize() {
             Ok(path) => match glib::filename_to_uri(path, None) {
                 Ok(url) => {
-                    hints.insert("image-path", zvariant::Value::Str(url.to_string().into()));
+                    hints.insert("image-path", Variant::Str(url.to_string().into()));
                 }
                 Err(err) => {
                     warn!("error converting screenshot path to file url: {err:?}");
@@ -711,24 +705,34 @@ pub fn show_screenshot_notification(image_path: Option<&Path>) -> anyhow::Result
 
     let actions: &[&str] = &[];
 
-    conn.call_method(
-        Some("org.freedesktop.Notifications"),
-        "/org/freedesktop/Notifications",
-        Some("org.freedesktop.Notifications"),
-        "Notify",
-        &(
-            "nori",
-            0u32,
-            "nori",
-            "Screenshot captured",
-            "You can paste the image from the clipboard.",
-            actions,
-            hints,
-            -1,
-        ),
-    )?;
+    crate::dbus::block_on(async {
+        // The screenshot thread runs this, and holds one of the screenshot slots until it returns,
+        // so don't wait forever for a notification daemon that doesn't reply.
+        let conn = zbus::connection::Builder::session()
+            .method_timeout(Duration::from_secs(5))
+            .build()
+            .await?;
 
-    Ok(())
+        conn.call_method(
+            Some("org.freedesktop.Notifications"),
+            "/org/freedesktop/Notifications",
+            Some("org.freedesktop.Notifications"),
+            "Notify",
+            &(
+                "nori",
+                0u32,
+                "nori",
+                "Screenshot captured",
+                "You can paste the image from the clipboard.",
+                actions,
+                hints,
+                -1,
+            ),
+        )
+        .await?;
+
+        Ok(())
+    })
 }
 
 #[inline(never)]

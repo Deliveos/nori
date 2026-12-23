@@ -210,9 +210,9 @@ The xwayland-satellite fix bounds a wait on the main thread to 2 seconds.
     A gamma control has at most one read in progress: a `set_gamma` that comes in meanwhile is read after it instead of any earlier one that waits, and replaces the finished read's ramp.
     At most 16 reads can be in progress at once, counting reads of gamma controls that were destroyed meanwhile; a `set_gamma` beyond that fails its gamma control, like a failed read.
     Unit tests in `src/protocols/gamma_control.rs` cover reading the ramp; reading on a thread has no test ([#252](https://github.com/Deliveos/nori/pull/252); fixes [#156](https://github.com/Deliveos/nori/issues/156)).
-- **Stopping a screencast.**
+- <a id="screencast-stop"></a>**Stopping a screencast.**
     When a cast ends from the compositor's side (its window or output goes away, PipeWire fails, or the user stops it), niri runs the D-Bus `Session.Stop` code with `block_on` on the main thread, which waits for the session's interface lock (held by a running `RecordMonitor` or `RecordWindow` call on that session) and for messages to the bus, and panics if sending the `Closed` signal or removing the D-Bus objects fails.
-    nori runs it on a thread and logs these errors instead ([#221](https://github.com/Deliveos/nori/pull/221); fixes [#161](https://github.com/Deliveos/nori/issues/161)).
+    nori runs it away from the main thread and logs these errors instead ([#221](https://github.com/Deliveos/nori/pull/221); fixes [#161](https://github.com/Deliveos/nori/issues/161)): on a thread of its own for each stop, and since [#304](https://github.com/Deliveos/nori/pull/304) as a task on the thread that runs the D-Bus connections ([details](#dbus-threads)).
 - **A screencast session that stops during `RecordMonitor` or `RecordWindow`.**
     niri's D-Bus `RecordMonitor` and `RecordWindow` hold the session's interface lock for writing while they wait for the D-Bus object server's lock to add the stream.
     Stopping the session from the compositor's side, and D-Bus `Introspect`, `Properties.Get` and `Properties.GetAll` calls, hold the object server's lock while they wait for the session's interface lock.
@@ -627,6 +627,13 @@ niri does some bookkeeping on every iteration of its event loop, even when nothi
 - **Cursor pixels.**
     The Xcursor parser returns every frame's pixels in two byte orders, and niri keeps both for every loaded cursor although it reads only one.
     nori frees the unused copy when it loads a cursor, which saves width × height × 4 bytes per frame, for example 576 KiB (48 × 48 × 4 × 64) for a 64-frame animated cursor at size 48 ([#202](https://github.com/Deliveos/nori/pull/202); fixes [#180](https://github.com/Deliveos/nori/issues/180)).
+- <a id="dbus-threads"></a>**D-Bus threads.**
+    niri builds its D-Bus connections (the services such as `org.gnome.Mutter.DisplayConfig` and `org.gnome.Shell`, and the login1 and locale1 watchers; up to 10 in a session instance) with zbus 5's blocking API, which starts a `zbus::Connection executor` thread for each of them.
+    It also starts a thread for each `MonitorsChanged` signal it sends.
+    nori uses zbus 6, which has no blocking API: all its long-lived connections run on zruntime's shared runtime, which one `zruntime` thread drives, and the interface methods, the `MonitorsChanged` signal and [stopping a screencast](#screencast-stop) run there as tasks.
+    In a run with seven such connections (nori under Xvfb, with `debug { dbus-interfaces-in-non-session-instances }` and no system bus), niri's code had 7 `zbus::Connection executor` threads and a `blocking-1` thread, and nori has one `zruntime` thread; the D-Bus methods and signals answered the same.
+    The main thread still waits for the signals it sends itself (accessibility key events and pointer motion, global shortcuts, PipeWire stream announcements), now without holding the locks that the interface methods take, since a send that has to wait for the socket needs the `zruntime` thread.
+    With zbus 6, `/org/gnome/Mutter/ScreenCast/Session` disappears from introspection once its last session is stopped, where niri keeps it as an empty node ([#304](https://github.com/Deliveos/nori/pull/304)).
 - **ScreenCast D-Bus sessions.**
     niri keeps every ScreenCast D-Bus session it ever created in a list that is never read.
     nori removes that list; the same commit removes other dead code ([63f4474e](https://github.com/Deliveos/nori/commit/63f4474ee4acf4a0bff44844ee3e0cbdadbd3059); part of [#24](https://github.com/Deliveos/nori/issues/24)).
@@ -648,7 +655,8 @@ niri does some bookkeeping on every iteration of its event loop, even when nothi
     niri patches libdisplay-info with the PolyMeilex/libdisplay-info-rs fork at `a2890463` for libdisplay-info 0.4 support, a commit that no branch of that fork contains, so the Nix flake (which fetches Git dependencies with Nix's own `fetchGit`, by branch) fails to evaluate.
     nori takes the same code from [Smithay/libdisplay-info-rs](https://github.com/Smithay/libdisplay-info-rs) at `66b5d827` on its `main` branch; only an attribute for docs.rs builds differs ([#301](https://github.com/Deliveos/nori/pull/301)).
 - <a id="newer-dependencies"></a>**Newer dependencies.**
-    nori's `Cargo.toml` and `Cargo.lock` ask for and lock newer releases of many dependencies than niri's, among them accesskit_unix 0.24 instead of 0.23 and csscolorparser 0.9 instead of 0.8 ([#301](https://github.com/Deliveos/nori/pull/301)).
+    nori's `Cargo.toml` and `Cargo.lock` ask for and lock newer releases of many dependencies than niri's, among them accesskit_unix 0.24 instead of 0.23 and csscolorparser 0.9 instead of 0.8 ([#301](https://github.com/Deliveos/nori/pull/301)), and zbus 6 instead of 5 for nori's own D-Bus code ([details](#dbus-threads)).
+    accesskit_unix 0.24, the newest release, still uses zbus 5, so nori builds both zbus 5 and zbus 6.
     csscolorparser parses the colors in the config, so the same color string can give a different color in nori:
     - `color()`, such as `color(srgb 1 0 0)` or `color(display-p3 1 0 0)`, works in nori, while niri rejects it as an invalid color;
     - in `hsl()` and `hwb()`, a number without `%` counts as a percentage, so `hsl(120 50 50)` is green in nori and white in niri, and `hsl(120 0.5 0.5)` is green in niri and almost black in nori;
