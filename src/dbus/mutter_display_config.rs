@@ -5,8 +5,7 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 use smithay::utils::Size;
 use zbus::object_server::SignalEmitter;
-use zbus::zvariant::{self, OwnedValue, Type};
-use zbus::{fdo, interface};
+use zbus::{fdo, interface, OwnedVariant, Type};
 
 use super::{request_name, Start};
 use crate::backend::IpcOutputMap;
@@ -22,7 +21,7 @@ pub struct DisplayConfig {
 pub struct Monitor {
     names: (String, String, String, String),
     modes: Vec<Mode>,
-    properties: HashMap<String, OwnedValue>,
+    properties: HashMap<String, OwnedVariant>,
 }
 
 #[derive(Serialize, Type)]
@@ -33,7 +32,7 @@ pub struct Mode {
     refresh_rate: f64,
     preferred_scale: f64,
     supported_scales: Vec<f64>,
-    properties: HashMap<String, OwnedValue>,
+    properties: HashMap<String, OwnedVariant>,
 }
 
 #[derive(Serialize, Type)]
@@ -44,7 +43,7 @@ pub struct LogicalMonitor {
     transform: u32,
     is_primary: bool,
     monitors: Vec<(String, String, String, String)>,
-    properties: HashMap<String, OwnedValue>,
+    properties: HashMap<String, OwnedVariant>,
 }
 
 // ApplyMonitorsConfig
@@ -55,7 +54,7 @@ pub struct LogicalMonitorConfiguration {
     scale: f64,
     transform: u32,
     _is_primary: bool,
-    monitors: Vec<(String, String, HashMap<String, OwnedValue>)>,
+    monitors: Vec<(String, String, HashMap<String, OwnedVariant>)>,
 }
 
 #[interface(name = "org.gnome.Mutter.DisplayConfig")]
@@ -66,7 +65,7 @@ impl DisplayConfig {
         u32,
         Vec<Monitor>,
         Vec<LogicalMonitor>,
-        HashMap<String, OwnedValue>,
+        HashMap<String, OwnedVariant>,
     )> {
         // Construct the DBus response.
         let mut monitors = Vec::new();
@@ -81,11 +80,11 @@ impl DisplayConfig {
             let mut properties = HashMap::new();
             properties.insert(
                 String::from("display-name"),
-                OwnedValue::from(zvariant::Str::from(display_name)),
+                OwnedVariant::from(zbus::Str::from(display_name)),
             );
             properties.insert(
                 String::from("is-builtin"),
-                OwnedValue::from(is_laptop_panel),
+                OwnedVariant::from(is_laptop_panel),
             );
 
             let mut modes: Vec<Mode> = output
@@ -111,7 +110,7 @@ impl DisplayConfig {
                         supported_scales: supported_scales(Size::from((width, height))).collect(),
                         properties: HashMap::from([(
                             String::from("is-preferred"),
-                            OwnedValue::from(is_preferred),
+                            OwnedVariant::from(is_preferred),
                         )]),
                     }
                 })
@@ -119,7 +118,7 @@ impl DisplayConfig {
             if let Some(mode) = output.current_mode {
                 modes[mode]
                     .properties
-                    .insert(String::from("is-current"), OwnedValue::from(true));
+                    .insert(String::from("is-current"), OwnedVariant::from(true));
             }
 
             let connector = c.clone();
@@ -166,7 +165,7 @@ impl DisplayConfig {
         monitors.sort_unstable_by(|a, b| a.names.0.cmp(&b.names.0));
         logical_monitors.sort_unstable_by(|a, b| a.monitors[0].0.cmp(&b.monitors[0].0));
 
-        let properties = HashMap::from([(String::from("layout-mode"), OwnedValue::from(1u32))]);
+        let properties = HashMap::from([(String::from("layout-mode"), OwnedVariant::from(1u32))]);
         Ok((0, monitors, logical_monitors, properties))
     }
 
@@ -175,7 +174,7 @@ impl DisplayConfig {
         _serial: u32,
         method: u32,
         logical_monitor_configs: Vec<LogicalMonitorConfiguration>,
-        _properties: HashMap<String, OwnedValue>,
+        _properties: HashMap<String, OwnedVariant>,
     ) -> fdo::Result<()> {
         let current_conf = self.ipc_outputs.lock().unwrap();
         let mut new_conf = HashMap::new();
@@ -308,11 +307,12 @@ impl DisplayConfig {
 }
 
 impl Start for DisplayConfig {
-    fn start(self, monitor: bool) -> anyhow::Result<zbus::blocking::Connection> {
-        let conn = zbus::blocking::Connection::session()?;
+    async fn start(self, monitor: bool) -> anyhow::Result<zbus::Connection> {
+        let conn = zbus::Connection::session().await?;
         conn.object_server()
-            .at("/org/gnome/Mutter/DisplayConfig", self)?;
-        request_name(&conn, "org.gnome.Mutter.DisplayConfig", monitor)?;
+            .at("/org/gnome/Mutter/DisplayConfig", self)
+            .await?;
+        request_name(&conn, "org.gnome.Mutter.DisplayConfig", monitor).await?;
 
         Ok(conn)
     }

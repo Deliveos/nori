@@ -1,18 +1,18 @@
 use futures_util::StreamExt;
 use niri_config::Xkb;
+use zbus::fdo;
 use zbus::names::InterfaceName;
-use zbus::{fdo, zvariant};
 
 pub enum Locale1ToNiri {
     XkbChanged(Xkb),
 }
 
-pub fn start(
+pub async fn start(
     to_niri: calloop::channel::Sender<Locale1ToNiri>,
-) -> anyhow::Result<zbus::blocking::Connection> {
-    let conn = zbus::blocking::Connection::system()?;
+) -> anyhow::Result<zbus::Connection> {
+    let conn = zbus::Connection::system().await?;
 
-    let async_conn = conn.inner().clone();
+    let async_conn = conn.clone();
     let future = async move {
         let proxy = fdo::PropertiesProxy::new(
             &async_conn,
@@ -87,7 +87,7 @@ pub fn start(
             for (name, value) in args.changed_properties() {
                 trace!("changed property: {name} => {value:?}");
 
-                let value = zvariant::Str::try_from(value).unwrap_or_default();
+                let value = zbus::Str::try_from(value).unwrap_or_default();
                 let value = value.as_str();
 
                 match *name {
@@ -134,11 +134,8 @@ pub fn start(
         }
     };
 
-    let task = conn
-        .inner()
-        .executor()
-        .spawn(future, "monitor locale1 property changes");
-    task.detach();
+    // Monitor locale1 property changes.
+    super::spawn(future);
 
     Ok(conn)
 }

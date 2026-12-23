@@ -552,7 +552,7 @@ impl PipeWire {
                                     debug!("sending signal with {id}");
 
                                     let _span = tracy_client::span!("sending PipeWireStreamAdded");
-                                    async_io::block_on(async {
+                                    crate::dbus::block_on(async {
                                         let res_v1 =
                                             mutter_screen_cast::Stream::pipe_wire_stream_added(
                                                 &signal_ctx,

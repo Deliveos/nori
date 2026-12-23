@@ -2,8 +2,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use niri_ipc::PickedColor;
-use zbus::zvariant::OwnedValue;
-use zbus::{fdo, interface, zvariant};
+use zbus::{fdo, interface, OwnedVariant, Variant};
 
 use super::{request_name, Start};
 
@@ -45,7 +44,7 @@ impl Screenshot {
         Ok((true, filename))
     }
 
-    async fn pick_color(&self) -> fdo::Result<HashMap<String, OwnedValue>> {
+    async fn pick_color(&self) -> fdo::Result<HashMap<String, OwnedVariant>> {
         let (tx, rx) = async_channel::bounded(1);
         if let Err(err) = self.to_niri.send(ScreenshotToNiri::PickColor(tx)) {
             warn!("error sending pick color message to niri: {err:?}");
@@ -67,7 +66,7 @@ impl Screenshot {
         let [r, g, b] = color.rgb;
         result.insert(
             "color".to_string(),
-            zvariant::OwnedValue::try_from(zvariant::Value::from((r, g, b))).unwrap(),
+            OwnedVariant::try_from(Variant::from((r, g, b))).unwrap(),
         );
 
         Ok(result)
@@ -81,11 +80,12 @@ impl Screenshot {
 }
 
 impl Start for Screenshot {
-    fn start(self, monitor: bool) -> anyhow::Result<zbus::blocking::Connection> {
-        let conn = zbus::blocking::Connection::session()?;
+    async fn start(self, monitor: bool) -> anyhow::Result<zbus::Connection> {
+        let conn = zbus::Connection::session().await?;
         conn.object_server()
-            .at("/org/gnome/Shell/Screenshot", self)?;
-        request_name(&conn, "org.gnome.Shell.Screenshot", monitor)?;
+            .at("/org/gnome/Shell/Screenshot", self)
+            .await?;
+        request_name(&conn, "org.gnome.Shell.Screenshot", monitor).await?;
 
         Ok(conn)
     }

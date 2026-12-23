@@ -7,8 +7,7 @@ use anyhow::Context;
 use futures_util::StreamExt;
 use zbus::message::Header;
 use zbus::names::{OwnedUniqueName, UniqueName};
-use zbus::zvariant::NoneValue;
-use zbus::{fdo, interface, Task};
+use zbus::{fdo, interface, NoneValue};
 
 use super::{request_name, Start};
 
@@ -18,7 +17,7 @@ pub struct ScreenSaver {
     is_broken: Arc<AtomicBool>,
     inhibitors: Arc<Mutex<HashMap<u32, OwnedUniqueName>>>,
     counter: Arc<AtomicU32>,
-    monitor_task: Arc<OnceLock<Task<()>>>,
+    monitor_task: Arc<OnceLock<zruntime::Task<(), zruntime::Shared>>>,
 }
 
 #[interface(name = "org.freedesktop.ScreenSaver")]
@@ -128,27 +127,32 @@ async fn monitor_disappeared_clients(
 }
 
 impl Start for ScreenSaver {
-    fn start(self, monitor: bool) -> anyhow::Result<zbus::blocking::Connection> {
+    async fn start(self, monitor: bool) -> anyhow::Result<zbus::Connection> {
         let is_inhibited = self.is_inhibited.clone();
         let is_broken = self.is_broken.clone();
         let inhibitors = self.inhibitors.clone();
         let monitor_task = self.monitor_task.clone();
 
-        let conn = zbus::blocking::Connection::session()?;
+        let conn = zbus::Connection::session().await?;
         let org_fd_ss_registered = conn
             .object_server()
-            .at("/org/freedesktop/ScreenSaver", self.clone())?;
-        let ss_registered = conn.object_server().at("/ScreenSaver", self)?;
+            .at("/org/freedesktop/ScreenSaver", self.clone())
+            .await?
+            .is_none();
+        let ss_registered = conn
+            .object_server()
+            .at("/ScreenSaver", self)
+            .await?
+            .is_none();
 
         if !org_fd_ss_registered && !ss_registered {
             anyhow::bail!("failed to register any org.freedesktop.ScreenSaver interface")
         }
 
-        request_name(&conn, "org.freedesktop.ScreenSaver", monitor)?;
+        request_name(&conn, "org.freedesktop.ScreenSaver", monitor).await?;
 
-        let async_conn = conn.inner();
         let future = {
-            let conn = async_conn.clone();
+            let conn = conn.clone();
             async move {
                 if let Err(err) =
                     monitor_disappeared_clients(&conn, is_inhibited.clone(), inhibitors.clone())
@@ -161,9 +165,8 @@ impl Start for ScreenSaver {
                 }
             }
         };
-        let task = async_conn
-            .executor()
-            .spawn(future, "monitor disappearing clients");
+        // Monitor disappearing clients.
+        let task = zruntime::spawn(future);
         monitor_task.set(task).unwrap();
 
         Ok(conn)

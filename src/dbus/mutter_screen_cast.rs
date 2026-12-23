@@ -5,8 +5,9 @@ use std::sync::{Arc, Mutex};
 
 use serde::Deserialize;
 use zbus::object_server::{InterfaceRef, SignalEmitter};
-use zbus::zvariant::{DeserializeDict, OwnedObjectPath, SerializeDict, Type, Value};
-use zbus::{fdo, interface, ObjectServer};
+use zbus::{
+    fdo, interface, DeserializeDict, ObjectServer, OwnedObjectPath, SerializeDict, Type, Variant,
+};
 
 use super::{request_name, Start};
 use crate::backend::IpcOutputMap;
@@ -37,22 +38,22 @@ pub enum CursorMode {
 }
 
 #[derive(Debug, DeserializeDict, Type)]
-#[zvariant(signature = "dict")]
+#[zbus(signature = "dict")]
 struct RecordMonitorProperties {
-    #[zvariant(rename = "cursor-mode")]
+    #[zbus(rename = "cursor-mode")]
     cursor_mode: Option<CursorMode>,
-    #[zvariant(rename = "is-recording")]
+    #[zbus(rename = "is-recording")]
     _is_recording: Option<bool>,
 }
 
 #[derive(Debug, DeserializeDict, Type)]
-#[zvariant(signature = "dict")]
+#[zbus(signature = "dict")]
 struct RecordWindowProperties {
-    #[zvariant(rename = "window-id")]
+    #[zbus(rename = "window-id")]
     window_id: u64,
-    #[zvariant(rename = "cursor-mode")]
+    #[zbus(rename = "cursor-mode")]
     cursor_mode: Option<CursorMode>,
-    #[zvariant(rename = "is-recording")]
+    #[zbus(rename = "is-recording")]
     _is_recording: Option<bool>,
 }
 
@@ -79,8 +80,8 @@ pub enum StreamTargetId {
     Window { id: u64 },
 }
 
-#[derive(Debug, SerializeDict, Type, Value)]
-#[zvariant(signature = "dict")]
+#[derive(Debug, SerializeDict, Type, Variant)]
+#[zbus(signature = "dict")]
 struct StreamParameters {
     /// Position of the stream in logical coordinates.
     position: (i32, i32),
@@ -89,14 +90,14 @@ struct StreamParameters {
 }
 
 /// Properties of the PipeWire stream node, sent with `PipeWireStreamAddedV2`.
-#[derive(Debug, SerializeDict, Type, Value)]
-#[zvariant(signature = "dict")]
+#[derive(Debug, SerializeDict, Type, Variant)]
+#[zbus(signature = "dict")]
 pub struct PipeWireStreamProperties {
     /// The id of the node.
-    #[zvariant(rename = "node-id")]
+    #[zbus(rename = "node-id")]
     pub node_id: u32,
     /// The unique object serial of the node.
-    #[zvariant(rename = "node-serial")]
+    #[zbus(rename = "node-serial")]
     pub node_serial: u64,
 }
 
@@ -118,7 +119,7 @@ impl ScreenCast {
     async fn create_session(
         &self,
         #[zbus(object_server)] server: &ObjectServer,
-        properties: HashMap<&str, Value<'_>>,
+        properties: HashMap<&str, Variant<'_>>,
     ) -> fdo::Result<OwnedObjectPath> {
         if properties.contains_key("remote-desktop-session-id") {
             return Err(fdo::Error::Failed(
@@ -132,8 +133,10 @@ impl ScreenCast {
 
         let session = Session::new(session_id, self.ipc_outputs.clone(), self.to_niri.clone());
         match server.at(&path, session).await {
-            Ok(true) => (),
-            Ok(false) => return Err(fdo::Error::Failed("session path already exists".to_owned())),
+            Ok(None) => (),
+            Ok(Some(_)) => {
+                return Err(fdo::Error::Failed("session path already exists".to_owned()))
+            }
             Err(err) => {
                 return Err(fdo::Error::Failed(format!(
                     "error creating session object: {err:?}"
@@ -163,7 +166,7 @@ impl Session {
     pub async fn stop(
         &self,
         #[zbus(object_server)] server: &ObjectServer,
-        #[zbus(signal_context)] ctxt: SignalEmitter<'_>,
+        #[zbus(signal_emitter)] ctxt: SignalEmitter<'_>,
     ) {
         debug!("stop");
 
@@ -236,11 +239,11 @@ impl Session {
             self.to_niri.clone(),
         );
         match server.at(&path, stream.clone()).await {
-            Ok(true) => {
+            Ok(None) => {
                 let iface = server.interface(&path).await.unwrap();
                 self.add_stream(server, stream, iface).await?;
             }
-            Ok(false) => return Err(fdo::Error::Failed("stream path already exists".to_owned())),
+            Ok(Some(_)) => return Err(fdo::Error::Failed("stream path already exists".to_owned())),
             Err(err) => {
                 return Err(fdo::Error::Failed(format!(
                     "error creating stream object: {err:?}"
@@ -276,11 +279,11 @@ impl Session {
             self.to_niri.clone(),
         );
         match server.at(&path, stream.clone()).await {
-            Ok(true) => {
+            Ok(None) => {
                 let iface = server.interface(&path).await.unwrap();
                 self.add_stream(server, stream, iface).await?;
             }
-            Ok(false) => return Err(fdo::Error::Failed("stream path already exists".to_owned())),
+            Ok(Some(_)) => return Err(fdo::Error::Failed("stream path already exists".to_owned())),
             Err(err) => {
                 return Err(fdo::Error::Failed(format!(
                     "error creating stream object: {err:?}"
@@ -341,11 +344,12 @@ impl ScreenCast {
 }
 
 impl Start for ScreenCast {
-    fn start(self, monitor: bool) -> anyhow::Result<zbus::blocking::Connection> {
-        let conn = zbus::blocking::Connection::session()?;
+    async fn start(self, monitor: bool) -> anyhow::Result<zbus::Connection> {
+        let conn = zbus::Connection::session().await?;
         conn.object_server()
-            .at("/org/gnome/Mutter/ScreenCast", self)?;
-        request_name(&conn, "org.gnome.Mutter.ScreenCast", monitor)?;
+            .at("/org/gnome/Mutter/ScreenCast", self)
+            .await?;
+        request_name(&conn, "org.gnome.Mutter.ScreenCast", monitor).await?;
 
         Ok(conn)
     }
@@ -457,11 +461,12 @@ mod tests {
     use std::thread;
     use std::time::Duration;
 
-    use zbus::blocking::connection::Builder;
+    use zbus::connection::Builder;
     use zbus::Guid;
 
     use super::*;
     use crate::backend::OutputId;
+    use crate::dbus::block_on;
 
     const SESSION_PATH: &str = "/org/gnome/Mutter/ScreenCast/Session/u1";
 
@@ -498,19 +503,16 @@ mod tests {
         // a method call that arrives before that, so RecordMonitor would never get a reply.
         let (server_socket, client_socket) = UnixStream::pair().unwrap();
         let server = thread::spawn(move || {
-            Builder::async_io_unix_stream(server_socket)
-                .server(Guid::generate())
-                .unwrap()
-                .p2p()
-                .serve_at(SESSION_PATH, session)
-                .unwrap()
-                .build()
-                .unwrap()
+            block_on(
+                Builder::unix_stream(server_socket)
+                    .server(Guid::generate())
+                    .p2p()
+                    .serve_at(SESSION_PATH, session)
+                    .build(),
+            )
+            .unwrap()
         });
-        let client = Builder::async_io_unix_stream(client_socket)
-            .p2p()
-            .build()
-            .unwrap();
+        let client = block_on(Builder::unix_stream(client_socket).p2p().build()).unwrap();
         let server = server.join().unwrap();
 
         // Keep RecordMonitor waiting inside the method, where zbus holds the session's interface
@@ -519,14 +521,14 @@ mod tests {
         let record = {
             let client = client.clone();
             thread::spawn(move || {
-                let properties = HashMap::<&str, Value>::new();
-                client.call_method(
+                let properties = HashMap::<&str, Variant>::new();
+                block_on(client.call_method(
                     None::<&str>,
                     SESSION_PATH,
                     Some("org.gnome.Mutter.ScreenCast.Session"),
                     "RecordMonitor",
                     &("DP-1", properties),
-                )
+                ))
             })
         };
         thread::sleep(Duration::from_millis(100));
@@ -538,13 +540,14 @@ mod tests {
         {
             let server = server.clone();
             thread::spawn(move || {
-                let server = server.object_server();
-                let iface = server.interface::<_, Session>(SESSION_PATH).unwrap();
-                async_io::block_on(async move {
+                block_on(async move {
+                    let server = server.object_server();
+                    let iface = server.interface::<_, Session>(SESSION_PATH).await.unwrap();
                     iface
                         .get()
-                        .stop(server.inner(), iface.signal_emitter().clone())
                         .await
+                        .stop(server, iface.signal_emitter().clone())
+                        .await;
                 });
                 stopped_tx.send(()).unwrap();
             });
@@ -559,15 +562,14 @@ mod tests {
         let reply = record.join().unwrap();
         assert!(reply.is_err(), "{reply:?}");
 
-        let reply = client
-            .call_method(
-                None::<&str>,
-                "/",
-                Some("org.freedesktop.DBus.Introspectable"),
-                "Introspect",
-                &(),
-            )
-            .unwrap();
+        let reply = block_on(client.call_method(
+            None::<&str>,
+            "/",
+            Some("org.freedesktop.DBus.Introspectable"),
+            "Introspect",
+            &(),
+        ))
+        .unwrap();
         let xml: String = reply.body().deserialize().unwrap();
         assert!(!xml.contains("<node name=\"u"), "{xml}");
     }

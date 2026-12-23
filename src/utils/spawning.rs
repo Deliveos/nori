@@ -443,7 +443,7 @@ mod systemd {
         name: Option<&OsStr>,
         pid: u32,
     ) -> anyhow::Result<()> {
-        use zbus::zvariant::{OwnedObjectPath, Value};
+        use zbus::{OwnedObjectPath, Variant};
         let scope_name = scope_name(name, pid);
         let mut signals = proxy
             .receive_signal_with_args("JobRemoved", &[(2, &scope_name)])
@@ -452,10 +452,10 @@ mod systemd {
 
         let pids: &[_] = &[pid];
         let properties: &[_] = &[
-            ("PIDs", Value::new(pids)),
-            ("CollectMode", Value::new("inactive-or-failed")),
+            ("PIDs", Variant::new(pids)),
+            ("CollectMode", Variant::new("inactive-or-failed")),
         ];
-        let aux: &[(&str, &[(&str, Value)])] = &[];
+        let aux: &[(&str, &[(&str, Variant)])] = &[];
 
         let job: OwnedObjectPath = proxy
             .call("StartTransientUnit", &(scope_name, "fail", properties, aux))
